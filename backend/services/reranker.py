@@ -18,6 +18,7 @@ from typing import Any
 
 logger = logging.getLogger(__name__)
 
+RERANKER_MODEL_NAME = "s16-hybrid"
 RERANKER_VERSION = "s16-hybrid-v1"
 SUPPORTED_DATASET_VERSION = "v0.1.2"
 _TRUTHY = {"1", "true", "yes", "on"}
@@ -53,6 +54,7 @@ def reranker_info() -> dict[str, Any]:
     model_path = _model_path()
     return {
         "enabled": reranker_enabled(),
+        "model": RERANKER_MODEL_NAME,
         "version": RERANKER_VERSION,
         "supported_dataset_version": SUPPORTED_DATASET_VERSION,
         "model_path": str(model_path),
@@ -120,7 +122,12 @@ class HybridRerankerRuntime:
             scores[index] = max(0.0, min(1.0, float(score)))
         return scores
 
+    def score_pairs(self, pairs: list[tuple[str, str]]) -> dict[int, float]:
+        """Public helper for the backfill script; returns index -> 0..1 score."""
+        return self._scores(pairs)
+
     def rerank(self, matches: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Attach reranker_score/model/version without touching B2/P1 fields."""
         pairs = [
             (
                 str(match.get("demand_id")),
@@ -135,11 +142,9 @@ class HybridRerankerRuntime:
                 updated_matches.append(match)
                 continue
             updated = dict(match)
-            updated["total_score"] = round(scores[index] * 100.0, 2)
-            reason = str(updated.get("reason") or "").strip()
-            suffix = "S-16 hybrid reranker 重排"
-            if suffix not in reason:
-                updated["reason"] = f"{reason}；{suffix}" if reason else suffix
+            updated["reranker_score"] = round(scores[index] * 100.0, 2)
+            updated["reranker_model"] = RERANKER_MODEL_NAME
+            updated["reranker_version"] = RERANKER_VERSION
             updated_matches.append(updated)
         logger.info(
             "S-16 reranker scored %d/%d matches",

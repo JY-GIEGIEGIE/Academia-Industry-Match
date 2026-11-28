@@ -90,6 +90,18 @@
     "model_path_env": "RERANKER_MODEL_PATH",
     "version": "s16-hybrid-v1",
     "status_field": "pipeline_run.config.reranker",
-    "docs": "backend/README.md#54-可选-s-16-hybrid-reranker"
+    "docs": "backend/README.md#54-可选-s-16-hybrid-reranker",
+    "storage": [
+      "reranker_score",
+      "reranker_model",
+      "reranker_version"
+    ],
+    "api_ranking": [
+      "default",
+      "reranker"
+    ],
+    "migration": "migrations/0006_reranker_scores.sql",
+    "backfill": "scripts/training/backfill_reranker_scores.py",
+    "smoke": "tests/smoke_test_s16_reranker.py"
   }
 }

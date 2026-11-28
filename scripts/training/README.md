@@ -46,6 +46,24 @@ python scripts/training/final_reranker.py \
 - `s16_final_model.joblib`：10-seed hybrid 模型（仅本地）
 - `s16_final_feature_importance.csv`、`s16_query_detail.csv`、`s16_pair_errors.csv`
 
+## 数据库双分数回填与冒烟
+
+```bash
+# 1) 应用迁移（由 load_db.py --migrate 自动执行，或手动 psql -f）
+psql "$DATABASE_URL" -f migrations/0006_reranker_scores.sql
+
+# 2) 回填已有 match_score（只写 reranker 三列，不改 total_score）
+python scripts/training/backfill_reranker_scores.py --dry-run
+python scripts/training/backfill_reranker_scores.py \
+  --match-id match_dem_005_ach_openalex_W4200428349
+
+# 3) 真实 HTTP 冒烟（需 API 已加载新路由）
+python tests/smoke_test_s16_reranker.py \
+  --match-id match_dem_005_ach_openalex_W4200428349
+```
+
+API 读取：`ranking=default` 按 `total_score`；`ranking=reranker` 按 `reranker_score`，列表过滤空值，详情缺失返回 409。
+
 ## 口径
 
 - 50 对人工 pair 只做冻结测试；训练只用 LLM 弱标签。

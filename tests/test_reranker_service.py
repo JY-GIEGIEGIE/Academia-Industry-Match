@@ -6,7 +6,7 @@ from unittest import mock
 
 import pytest
 from backend.services import reranker
-from backend.tasks import _mark_reranker_provenance, _run_match
+from backend.tasks import _run_match
 
 
 class FakeRuntime:
@@ -14,8 +14,9 @@ class FakeRuntime:
         updated = []
         for match in matches:
             item = dict(match)
-            item["total_score"] = round(float(match["total_score"]) / 2, 2)
-            item["reason"] = f"{match.get('reason', '')}；fake reranker"
+            item["reranker_score"] = round(float(match["total_score"]) / 2, 2)
+            item["reranker_model"] = reranker.RERANKER_MODEL_NAME
+            item["reranker_version"] = reranker.RERANKER_VERSION
             updated.append(item)
         return updated
 
@@ -40,7 +41,7 @@ def test_disabled_returns_original_matches(monkeypatch):
     assert updated is matches
 
 
-def test_applied_reranker_updates_score_and_status(monkeypatch):
+def test_applied_reranker_adds_dual_score(monkeypatch):
     monkeypatch.setenv("RERANKER_ENABLED", "true")
     monkeypatch.setattr(reranker, "_load_runtime", lambda: FakeRuntime())
     matches = [
@@ -54,8 +55,11 @@ def test_applied_reranker_updates_score_and_status(monkeypatch):
     ]
     updated, status = reranker.rerank_matches(matches, "v0.1.2")
     assert status == "s16-hybrid"
-    assert updated[0]["total_score"] == 40.0
-    assert "fake reranker" in updated[0]["reason"]
+    assert updated[0]["total_score"] == 80.0
+    assert updated[0]["reranker_score"] == 40.0
+    assert updated[0]["reranker_model"] == "s16-hybrid"
+    assert updated[0]["reranker_version"] == "s16-hybrid-v1"
+    assert updated[0]["reason"] == "b2 reason"
     assert matches[0]["total_score"] == 80.0
 
 
@@ -92,19 +96,7 @@ def test_no_matches_skips_reranker(monkeypatch):
     assert updated == []
 
 
-def test_mark_reranker_provenance_after_p1():
-    matches = [
-        {"model": "qwen3.8-flash", "prompt_version": "v0.1"},
-        {"model": "b2", "prompt_version": "b2-rule-v1"},
-    ]
-    _mark_reranker_provenance(matches)
-    assert matches[0]["model"] == "qwen3.8-flash+s16-hybrid"
-    assert matches[0]["prompt_version"] == "v0.1+s16-hybrid-v1"
-    assert matches[1]["model"] == "b2+s16-hybrid"
-    assert matches[1]["prompt_version"] == "b2-rule-v1+s16-hybrid-v1"
-
-
-def test_run_match_reranks_and_marks_provenance(monkeypatch):
+def test_run_match_persists_dual_scores(monkeypatch):
     monkeypatch.setenv("RERANKER_ENABLED", "true")
     matches = [
         {
@@ -118,7 +110,15 @@ def test_run_match_reranks_and_marks_provenance(monkeypatch):
     ]
 
     def fake_rerank(items, version):
-        updated = [dict(item, total_score=88.0) for item in items]
+        updated = [
+            dict(
+                item,
+                reranker_score=88.0,
+                reranker_model="s16-hybrid",
+                reranker_version="s16-hybrid-v1",
+            )
+            for item in items
+        ]
         return updated, "s16-hybrid"
 
     def fake_p1(items, version):
@@ -141,9 +141,12 @@ def test_run_match_reranks_and_marks_provenance(monkeypatch):
     assert result["status"] == "success"
     assert result["inserted"] == 1
     inserted = insert_match.call_args[0][1]
-    assert inserted["total_score"] == 88.0
-    assert inserted["model"] == "qwen3.8-flash+s16-hybrid"
-    assert inserted["prompt_version"] == "v0.1+s16-hybrid-v1"
+    assert inserted["total_score"] == 60.0
+    assert inserted["reranker_score"] == 88.0
+    assert inserted["reranker_model"] == "s16-hybrid"
+    assert inserted["reranker_version"] == "s16-hybrid-v1"
+    assert inserted["model"] == "qwen3.8-flash"
+    assert inserted["prompt_version"] == "v0.1"
     configs = [
         call.kwargs["config"]
         for call in set_status.call_args_list

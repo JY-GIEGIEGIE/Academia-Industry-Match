@@ -26,11 +26,7 @@ for _p in (str(_ROOT), str(_DATA_SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from backend.services.reranker import (
-    RERANKER_VERSION,
-    rerank_matches,
-    reranker_enabled,
-)
+from backend.services.reranker import rerank_matches, reranker_enabled
 from backend.worker import celery_app
 from config import PROCESSED_DIR
 from scripts.common.llm_client import DashScopeClient
@@ -139,9 +135,10 @@ def _insert_match(conn, m: dict) -> None:
                 (match_id, achievement_id, demand_id, total_score, tag_score,
                  semantic_score, llm_score, reason, risk, evidence, model,
                  prompt_version, dataset_version, taxonomy_version,
-                 embedding_model_version, is_stale, created_at)
+                 embedding_model_version, is_stale, created_at,
+                 reranker_score, reranker_model, reranker_version)
             VALUES
-                (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
+                (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (match_id) DO NOTHING
             """,
             (
@@ -152,6 +149,8 @@ def _insert_match(conn, m: dict) -> None:
                 m.get("model"), m.get("prompt_version"), m.get("dataset_version"),
                 m.get("taxonomy_version"), m.get("embedding_model_version"),
                 m.get("is_stale", False), m.get("created_at", _now()),
+                m.get("reranker_score"), m.get("reranker_model"),
+                m.get("reranker_version"),
             ),
         )
 
@@ -242,17 +241,6 @@ def _p1_rerank(matches: list[dict], version: str, top_k: int = P1_TOP_K) -> bool
     return p1_failed
 
 
-def _mark_reranker_provenance(matches: list[dict]) -> None:
-    """Append the optional reranker suffix after P1 has set model/prompt."""
-    for match in matches:
-        model = str(match.get("model") or "b2")
-        prompt = str(match.get("prompt_version") or "b2-rule-v1")
-        if not model.endswith("+s16-hybrid"):
-            match["model"] = f"{model}+s16-hybrid"
-        if RERANKER_VERSION not in prompt:
-            match["prompt_version"] = f"{prompt}+{RERANKER_VERSION}"
-
-
 def _run_match(object_type: str, object_id: str, run_id: str | None, version: str) -> dict:
     run_id = run_id or f"match-{object_type}-{object_id}-{_now():%Y%m%d%H%M%S}"
     _set_status(run_id, "running", config={"object_type": object_type, "object_id": object_id, "version": version})
@@ -275,9 +263,6 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
 
         # 先查已有 match_id，再只对新增候选做 P1，避免重复 LLM 调用。
         p1_failed = _p1_rerank(new_matches, version)
-
-        if reranker_status == "s16-hybrid":
-            _mark_reranker_provenance(new_matches)
 
         inserted = 0
         with _connect() as conn:
