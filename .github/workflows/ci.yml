@@ -19,8 +19,11 @@ jobs:
           pip install -r requirements.txt
       - name: Compile Python scripts
         run: python -m compileall -q scripts
-      - name: Run unit tests
-        run: python -m unittest discover -s tests -t . -v
+      - name: Run Python tests
+        env:
+          DATABASE_URL: postgresql://aim:ci-only@127.0.0.1:5432/s2_mvp_ci_tests
+          JWT_SECRET: ci-only-secret-not-for-production
+        run: python -m pytest -q tests
       - name: Check for committed .env or large obvious secrets
         run: |
           set -e
