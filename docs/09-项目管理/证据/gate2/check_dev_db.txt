@@ -1,0 +1,35 @@
+target: postgresql://aim:***@127.0.0.1:5432/s2_mvp_20261125
+
+counts
+  achievement                300 / 300   OK
+  demand                     100 / 100   OK
+  enterprise                  25 / 25    OK
+  achievement_tag            811 / 811   OK
+  achievement_extraction     300 / 300   OK
+  achievement_text           300 / 300   OK
+  embedding                  400 / 400   OK
+  demand_tag                 308 / 308   OK
+  eval_query                  20 / 20    OK
+  eval_label                  50 / 50    OK
+
+tag breakdown
+  tech_field                 404 / 404   OK
+  application_scenario       107 / 107   OK
+  cooperation_mode           300 / 300   OK
+
+consistency
+  primary tech_field         300 / 300   OK
+  needs_review                61 / 61    OK
+  embedding dim=1024         400 / 400   OK
+  app_user                     2 / 2     OK
+  intent (informational)       1
+  match_dispatch               4
+  bound achievement            1 / 1     OK
+  bound demand                 1 / 1     OK
+  valid researcher bind        1 / 1     OK
+  valid enterprise bind        1 / 1     OK
+  bound ids                achievement=[('ach_openalex_W4200428349', 'user_research_demo')] demand=[('dem_005', 'user_enterprise_demo')]
+  expected achievement         1 / 1     OK
+  expected demand              1 / 1     OK
+
+ALL CHECKS PASSED

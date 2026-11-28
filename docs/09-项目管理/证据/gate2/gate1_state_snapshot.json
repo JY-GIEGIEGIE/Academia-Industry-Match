@@ -1,0 +1,189 @@
+{
+  "captured_at": "2026-11-28T23:46:44.306323Z",
+  "code_baseline": "main b42fd04",
+  "database": "s2_mvp_20261125",
+  "achievement": {
+    "achievement_id": "ach_openalex_W4200428349",
+    "publisher_user_id": "user_research_demo",
+    "clean_status": "published",
+    "published_at": "2026-11-28 22:15:18.946361+08:00",
+    "dataset_version": "v0.1.2"
+  },
+  "demand": {
+    "demand_id": "dem_005",
+    "publisher_user_id": "user_enterprise_demo",
+    "status": "active",
+    "published_at": "2026-11-28 22:24:41.243377+08:00",
+    "dataset_version": "v0.1.2"
+  },
+  "match": {
+    "match_id": "match_dem_005_ach_openalex_W4200428349",
+    "demand_id": "dem_005",
+    "achievement_id": "ach_openalex_W4200428349",
+    "total_score": 69.17,
+    "model": "qwen3.8-flash",
+    "prompt_version": "v0.1",
+    "dataset_version": "v0.1.2",
+    "is_stale": false,
+    "created_at": "2026-11-28 22:24:42.104044+08:00"
+  },
+  "intents": [
+    {
+      "intent_id": "intent_0faff009447b4181ac832e3d10799b4f",
+      "achievement_id": "ach_openalex_W4200428349",
+      "demand_id": "dem_005",
+      "initiator_user_id": "user_research_demo",
+      "status": "confirmed",
+      "contact_revealed": true,
+      "created_at": "2026-11-28 22:17:57.199142+08:00",
+      "updated_at": "2026-11-28 22:17:57.214840+08:00"
+    }
+  ],
+  "pipeline_runs": [
+    {
+      "run_id": "load-20261128T140752067360Z",
+      "stage": "load",
+      "started_at": "2026-11-28 22:07:52+08:00",
+      "finished_at": "2026-11-28 22:07:53+08:00",
+      "status": "success",
+      "input_count": 1495,
+      "output_count": 2614,
+      "config": {
+        "limit": null,
+        "source": "load_db.py",
+        "allow_mixed_versions": false
+      }
+    },
+    {
+      "run_id": "v0.1.1-20261123",
+      "stage": "extract",
+      "started_at": "2026-11-28 22:07:53.467985+08:00",
+      "finished_at": "2026-11-28 22:07:53.467985+08:00",
+      "status": "partial",
+      "input_count": 0,
+      "output_count": 0,
+      "config": {
+        "note": "synthesized by load_db.py for extraction FK",
+        "source": "load_db.py"
+      }
+    },
+    {
+      "run_id": "run_97af0a9f8e174c61a05fd852ee3b6f73",
+      "stage": "match",
+      "started_at": "2026-11-28 22:15:18.615221+08:00",
+      "finished_at": "2026-11-28 22:16:35.703766+08:00",
+      "status": "success",
+      "input_count": 13,
+      "output_count": 13,
+      "config": {
+        "version": "v0.1.2",
+        "object_id": "ach_openalex_W4200428349",
+        "object_type": "achievement"
+      }
+    },
+    {
+      "run_id": "run_e2f6dad57f9d44f28c07288d474002d5",
+      "stage": "match",
+      "started_at": "2026-11-28 22:16:35.722718+08:00",
+      "finished_at": "2026-11-28 22:17:56.516056+08:00",
+      "status": "partial",
+      "input_count": 48,
+      "output_count": 47,
+      "config": {
+        "version": "v0.1.2",
+        "object_id": "dem_005",
+        "object_type": "demand"
+      }
+    },
+    {
+      "run_id": "run_a22788da3dba460994666554b958f0c8",
+      "stage": "match",
+      "started_at": "2026-11-28 22:23:12.506517+08:00",
+      "finished_at": "2026-11-28 22:24:29.236513+08:00",
+      "status": "partial",
+      "input_count": 13,
+      "output_count": 12,
+      "config": {
+        "version": "v0.1.2",
+        "object_id": "ach_openalex_W2999393849",
+        "object_type": "achievement"
+      }
+    },
+    {
+      "run_id": "run_bdadf6ff79424fc2bf7812fe2e3eb2d9",
+      "stage": "match",
+      "started_at": "2026-11-28 22:24:41.262040+08:00",
+      "finished_at": "2026-11-28 22:26:04.270138+08:00",
+      "status": "partial",
+      "input_count": 48,
+      "output_count": 48,
+      "config": {
+        "version": "v0.1.2",
+        "object_id": "dem_005",
+        "object_type": "demand"
+      }
+    }
+  ],
+  "match_dispatch": [
+    {
+      "run_id": "run_e2f6dad57f9d44f28c07288d474002d5",
+      "object_type": "demand",
+      "object_id": "dem_005",
+      "publisher_user_id": "user_enterprise_demo",
+      "dispatch_status": "submitted",
+      "attempt_count": 1,
+      "claimed_at": "2026-11-28 22:15:18.571351+08:00",
+      "submitted_at": "2026-11-28 22:15:18.574149+08:00",
+      "created_at": "2026-11-28 22:15:18.567385+08:00"
+    },
+    {
+      "run_id": "run_97af0a9f8e174c61a05fd852ee3b6f73",
+      "object_type": "achievement",
+      "object_id": "ach_openalex_W4200428349",
+      "publisher_user_id": "user_research_demo",
+      "dispatch_status": "submitted",
+      "attempt_count": 1,
+      "claimed_at": "2026-11-28 22:15:18.951675+08:00",
+      "submitted_at": "2026-11-28 22:15:18.547550+08:00",
+      "created_at": "2026-11-28 22:15:18.946361+08:00"
+    },
+    {
+      "run_id": "run_a22788da3dba460994666554b958f0c8",
+      "object_type": "achievement",
+      "object_id": "ach_openalex_W2999393849",
+      "publisher_user_id": "user_research_demo",
+      "dispatch_status": "submitted",
+      "attempt_count": 1,
+      "claimed_at": "2026-11-28 22:23:12.490475+08:00",
+      "submitted_at": "2026-11-28 22:23:12.497598+08:00",
+      "created_at": "2026-11-28 22:23:12.484646+08:00"
+    },
+    {
+      "run_id": "run_bdadf6ff79424fc2bf7812fe2e3eb2d9",
+      "object_type": "demand",
+      "object_id": "dem_005",
+      "publisher_user_id": "user_enterprise_demo",
+      "dispatch_status": "submitted",
+      "attempt_count": 1,
+      "claimed_at": "2026-11-28 22:24:41.248374+08:00",
+      "submitted_at": "2026-11-28 22:24:41.253664+08:00",
+      "created_at": "2026-11-28 22:24:41.243377+08:00"
+    }
+  ],
+  "counts": {
+    "matches": 59,
+    "model_counts": {
+      "b2": 41,
+      "qwen3.8-flash": 18
+    },
+    "stale_matches": 0,
+    "b2_rows_with_risk_or_evidence": 0
+  },
+  "post_snapshot": {
+    "path": "E:/SEM-软工管/_s15_evidence/post_gate1_s2_mvp_20261125_20261129.sql.gz",
+    "sha256": "73feb78f8d5fd19203189749f248b7c751e4f8090eb5ddd8070c3e63790f46ed",
+    "note": "local only; contains full dev DB; not committed"
+  },
+  "pre_snapshot": null,
+  "pre_snapshot_note": "No Gate1 pre-state pg_dump or unbound-check log was found; PM chose not to replay after validating the final state."
+}
