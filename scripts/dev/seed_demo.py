@@ -1,4 +1,4 @@
-"""Seed the two demonstration accounts and optionally bind demo records."""
+"""Seed the two demonstration accounts, bind/unbind demo records, or reset derived demo state."""
 
 from __future__ import annotations
 
@@ -125,6 +125,26 @@ def unbind_record(conn: psycopg.Connection, table: str, id_column: str, record_i
     print(f"unbound {table}.{id_column}={record_id}")
 
 
+def reset_derived(conn: psycopg.Connection, achievement_id: str, demand_id: str) -> None:
+    """Clear demo-generated matches and the pair intent for a clean Gate 1 retry.
+
+    This is a development-only rollback helper. It intentionally does not cancel
+    an in-flight worker; prefer restoring the pre-Gate-1 database snapshot.
+    """
+    matches = conn.execute(
+        "DELETE FROM match_score WHERE achievement_id = %s OR demand_id = %s",
+        (achievement_id, demand_id),
+    ).rowcount
+    intents = conn.execute(
+        "DELETE FROM intent WHERE achievement_id = %s AND demand_id = %s",
+        (achievement_id, demand_id),
+    ).rowcount
+    print(
+        f"reset derived state for {achievement_id} + {demand_id}: "
+        f"match_score={matches}, intent={intents}"
+    )
+
+
 def main() -> int:
     env = load_env()
     default_password = os.environ.get("DEMO_PASSWORD") or env.get("DEMO_PASSWORD") or "demo1234"
@@ -135,11 +155,24 @@ def main() -> int:
     parser.add_argument("--reset-password", action="store_true", help="rewrite the hash on existing accounts")
     parser.add_argument("--achievement-id", default=None, help="demo achievement to bind to research_demo")
     parser.add_argument("--demand-id", default=None, help="demo demand to bind to enterprise_demo")
-    parser.add_argument("--unbind", action="store_true", help="clear publisher fields for the given demo ids")
+    parser.add_argument(
+        "--unbind",
+        action="store_true",
+        help="clear publisher/published_at for the given demo ids; derived rows are not cleared",
+    )
+    parser.add_argument(
+        "--reset-derived",
+        action="store_true",
+        help="dev-only rollback: delete match_score for the two objects and intent for the pair",
+    )
     parser.add_argument("--allow-non-dev", action="store_true", help="allow a database outside s2_mvp_*")
     args = parser.parse_args()
     if args.unbind and not (args.achievement_id or args.demand_id):
         parser.error("--unbind requires --achievement-id and/or --demand-id")
+    if args.reset_derived and not (args.achievement_id and args.demand_id):
+        parser.error("--reset-derived requires both --achievement-id and --demand-id")
+    if args.reset_derived and not args.unbind:
+        parser.error("--reset-derived must be used together with --unbind")
 
     dsn = args.dsn or dsn_for_db(args.db_name, env)
     ensure_dev_db(str(dsn_target(dsn)["dbname"]), args.allow_non_dev)
@@ -148,6 +181,8 @@ def main() -> int:
     with psycopg.connect(dsn, connect_timeout=10) as conn:
         for account in ACCOUNTS:
             upsert_account(conn, account, args.password, args.reset_password)
+        if args.reset_derived:
+            reset_derived(conn, args.achievement_id, args.demand_id)
         if args.achievement_id:
             if args.unbind:
                 unbind_record(conn, "achievement", "achievement_id", args.achievement_id)
@@ -155,7 +190,7 @@ def main() -> int:
                 bind_record(conn, "achievement", "achievement_id", args.achievement_id,
                             "user_research_demo", published_at)
         else:
-            print("skip achievement binding: --achievement-id not provided (waiting for S-13)")
+            print("skip achievement binding: --achievement-id not provided")
         if args.demand_id:
             if args.unbind:
                 unbind_record(conn, "demand", "demand_id", args.demand_id)
@@ -163,7 +198,7 @@ def main() -> int:
                 bind_record(conn, "demand", "demand_id", args.demand_id,
                             "user_enterprise_demo", published_at)
         else:
-            print("skip demand binding: --demand-id not provided (waiting for S-13)")
+            print("skip demand binding: --demand-id not provided")
         users = conn.execute("SELECT count(*) FROM app_user").fetchone()[0]
         bound_a = conn.execute(
             "SELECT count(*) FROM achievement WHERE publisher_user_id IS NOT NULL"

@@ -40,13 +40,21 @@ def main() -> int:
     parser.add_argument("--skip-users", action="store_true", help="run before seed_demo.py")
     parser.add_argument("--require-binding", action="store_true",
                         help="require one bound achievement and one bound demand")
+    parser.add_argument("--require-unbound", action="store_true",
+                        help="require both demo accounts to have no bound records")
     parser.add_argument("--expect-achievement-id", default=None,
                         help="also require this achievement to be bound to user_research_demo")
     parser.add_argument("--expect-demand-id", default=None,
                         help="also require this demand to be bound to user_enterprise_demo")
+    parser.add_argument("--expect-unbound-achievement-id", default=None,
+                        help="require this achievement to have no publisher/published_at")
+    parser.add_argument("--expect-unbound-demand-id", default=None,
+                        help="require this demand to have no publisher/published_at")
     parser.add_argument("--require-dispatch", action="store_true",
                         help="require the match_dispatch table and its expected columns")
     args = parser.parse_args()
+    if args.require_binding and args.require_unbound:
+        parser.error("--require-binding and --require-unbound are mutually exclusive")
 
     dsn = args.dsn or dsn_for_db(args.db_name, load_env())
     print(f"target: {redact_dsn(dsn)}")
@@ -224,6 +232,34 @@ def main() -> int:
                     failures.append(
                         f"expected demand binding missing: {args.expect_demand_id}"
                     )
+            if args.expect_unbound_achievement_id:
+                expected_unbound_a = one(
+                    "SELECT count(*) FROM achievement "
+                    "WHERE achievement_id = %s AND publisher_user_id IS NULL "
+                    "AND published_at IS NULL",
+                    (args.expect_unbound_achievement_id,),
+                )
+                print(f"  {'expected unbound a':24} {expected_unbound_a:>5} / {1:<5} "
+                      f"{'OK' if expected_unbound_a == 1 else 'FAIL'}")
+                if expected_unbound_a != 1:
+                    failures.append(
+                        "expected achievement is not unbound: "
+                        f"{args.expect_unbound_achievement_id}"
+                    )
+            if args.expect_unbound_demand_id:
+                expected_unbound_d = one(
+                    "SELECT count(*) FROM demand "
+                    "WHERE demand_id = %s AND publisher_user_id IS NULL "
+                    "AND published_at IS NULL",
+                    (args.expect_unbound_demand_id,),
+                )
+                print(f"  {'expected unbound d':24} {expected_unbound_d:>5} / {1:<5} "
+                      f"{'OK' if expected_unbound_d == 1 else 'FAIL'}")
+                if expected_unbound_d != 1:
+                    failures.append(
+                        "expected demand is not unbound: "
+                        f"{args.expect_unbound_demand_id}"
+                    )
             if args.require_binding and (
                 bound_a != 1 or bound_d != 1 or valid_a != 1 or valid_d != 1
             ):
@@ -231,9 +267,23 @@ def main() -> int:
                     "demo binding: "
                     f"achievement={bound_a}/{valid_a}, demand={bound_d}/{valid_d}, expected 1/1"
                 )
+            if args.require_unbound and (
+                bound_a != 0 or bound_d != 0 or valid_a != 0 or valid_d != 0
+            ):
+                failures.append(
+                    "demo binding: expected unbound, "
+                    f"achievement={bound_a}/{valid_a}, demand={bound_d}/{valid_d}"
+                )
         else:
             print(f"  {'demo binding':24} {'n/a':>5} (app_user/publisher columns missing)")
-            if args.require_binding or args.expect_achievement_id or args.expect_demand_id:
+            if (
+                args.require_binding
+                or args.require_unbound
+                or args.expect_achievement_id
+                or args.expect_demand_id
+                or args.expect_unbound_achievement_id
+                or args.expect_unbound_demand_id
+            ):
                 failures.append("demo binding: app_user or publisher columns missing")
 
     if failures:
