@@ -461,6 +461,27 @@ def run_intents(client, tokens):
         )
         return
 
+    # 报告中的联系方式检查以“已确认且已披露”为前提。
+    # 若只有 expressed 意向，contact 接口返回 403 也会被当作
+    # 预期结果，脚本会在未验证联系方式的情况下误报通过。
+    confirmed_ids = {
+        intent_id
+        for intent_id in set(r_by_id) & set(e_by_id)
+        if r_by_id[intent_id].get("status") == "confirmed"
+        and r_by_id[intent_id].get("contact_revealed") is True
+        and e_by_id[intent_id].get("status") == "confirmed"
+        and e_by_id[intent_id].get("contact_revealed") is True
+    }
+
+    if not confirmed_ids:
+        record(
+            "Main S-13 confirmed collaboration intent",
+            "FAIL",
+            "Expected a confirmed intent with "
+            "contact_revealed=true on both sides",
+        )
+        return
+
     check(
         "Both parties see same intent IDs",
         set(r_by_id) == set(e_by_id),
