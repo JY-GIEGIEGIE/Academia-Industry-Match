@@ -1,0 +1,698 @@
+# S-11 后端 API 开发与运行说明
+
+> 项目：技术转化智能匹配与产学研对接系统（课题 7，G04）
+> 版本：v0.1.2
+> 日期：2026-11-28
+> 状态：核心 API 已实现；自动化测试通过；真实 HTTP 冒烟测试 37 PASS / 0 FAIL / 0 SKIP，S-13 主匹配对双端查询通过
+> 负责人：朱柔璇（BE1）
+
+## 1. 项目概述
+
+本模块负责系统后端 API 的开发与集成，基于 FastAPI 提供科研成果、企业需求、标签、匹配结果、用户认证、发布流程、异步任务状态及合作意向等接口。
+
+系统采用 PostgreSQL 存储业务数据，通过 Redis 和 Celery 执行异步匹配任务。匹配算法由 S-10 模块实现，S-11 负责 API 请求处理、数据查询、权限校验、任务投递以及结果返回，不重复实现匹配算法。
+
+### 1.1 技术栈
+
+| 技术 | 用途 |
+|---|---|
+| Python 3.11 | 项目运行基线 |
+| FastAPI | 后端 HTTP API |
+| Pydantic | 请求参数与响应数据验证 |
+| SQLAlchemy 2 | 数据库连接及 SQL 执行 |
+| PostgreSQL 16 + pgvector | 业务数据与匹配结果存储 |
+| JWT / PyJWT | 身份认证及角色权限管理 |
+| Redis | Celery 消息代理及结果后端 |
+| Celery | 异步匹配任务执行 |
+| Docker Compose | 本地服务编排 |
+| pytest / pytest-cov | 自动化测试与覆盖率统计 |
+| httpx | HTTP 测试客户端 |
+
+### 1.2 模块职责
+
+- 实现统一 `/api/v1` 接口。
+- 提供 researcher 和 enterprise 两种角色的身份认证。
+- 查询科研成果、企业需求、标签和分类信息。
+- 支持已有科研成果及企业需求的发布操作。
+- 发布成功后投递 Celery 匹配任务。
+- 查询匹配结果及异步任务状态。
+- 支持匹配任务投递失败后的安全重试。
+- 支持合作意向创建、查询、确认、拒绝及模拟联系人访问。
+- 统一业务接口的响应格式及异常处理。
+
+## 2. 项目结构
+
+以下为与 S-11 相关的主要文件：
+
+```text
+backend/
+├── __init__.py
+├── main.py                     # FastAPI 应用入口
+├── auth.py                     # JWT 认证与角色权限
+├── database.py                 # PostgreSQL 数据库连接
+├── worker.py                   # Celery 应用配置
+├── tasks.py                    # S-10 异步匹配任务
+├── healthcheck.py              # Worker 健康检查
+├── api_healthcheck.py          # API 健康检查
+├── services/
+│   └── match_dispatch.py       # 匹配任务投递与恢复
+└── routers/
+    ├── achievements.py         # 科研成果查询
+    ├── demands.py              # 企业需求查询
+    ├── tags.py                 # 标签查询
+    ├── taxonomy.py             # 分类字典
+    ├── matches.py              # 匹配结果查询
+    ├── publishing.py           # 成果及需求发布
+    ├── pipeline_runs.py        # 任务状态查询及重试
+    └── intents.py              # 合作意向管理
+```
+
+相关文件：
+
+- `requirements.txt`：Python 项目依赖。
+- `.env.example`：环境变量配置模板。
+- `docker-compose.yml`：PostgreSQL、Redis、API 和 Celery Worker 服务。
+- `migrations/0005_match_dispatch.sql`：匹配任务投递记录表。
+- `tests/`：自动化测试及集成冒烟测试。
+
+## 3. 本地运行
+
+所有命令均从项目根目录执行。
+
+### 3.1 安装依赖
+
+推荐使用 Python 3.11 及独立虚拟环境。
+
+**macOS / Linux：**
+
+```bash
+python3.11 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+**Windows PowerShell：**
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+若 PowerShell 禁止激活脚本，可直接执行 `.\.venv\Scripts\python.exe`，无需激活虚拟环境。
+
+项目当前自动化测试也已在 Python 3.14.6 环境下执行通过，但正式部署应以团队统一的 Python 版本为准。
+
+### 3.2 配置环境变量
+
+复制配置模板：
+
+macOS / Linux：
+
+```bash
+cp .env.example .env
+```
+
+Windows PowerShell：
+
+```powershell
+Copy-Item .env.example .env
+```
+
+检查或填写以下主要变量：
+
+```dotenv
+# PostgreSQL
+DATABASE_URL=postgresql://aim:YOUR_PASSWORD@127.0.0.1:5432/s2_mvp_20261125
+DEV_DB_NAME=s2_mvp_20261125
+
+# Authentication
+JWT_SECRET=YOUR_RANDOM_SECRET
+
+# Redis / Celery（宿主机）
+CELERY_BROKER_URL=redis://127.0.0.1:6379/0
+CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/1
+```
+
+其中 `YOUR_PASSWORD` 和 `YOUR_RANDOM_SECRET` 需要替换为本地实际配置，不应直接使用示例占位值。
+
+使用 DashScope 模型服务时，还需根据 `.env.example` 配置 `DASHSCOPE_API_KEY` 及相关模型参数。
+
+**注意：**
+
+- `.env` 包含敏感信息，不应提交到 Git。
+- `backend/database.py` 要求数据库名称以 `s2_mvp_` 开头。
+- 开发数据库为 `s2_mvp_20261125`。
+- 冻结验收数据库 `s08_v012_20261123` 不得用于开发写入或破坏性测试。
+- API 与 Celery Worker 必须连接同一开发数据库。
+
+### 3.3 启动 Docker 服务
+
+使用项目提供的 Docker Compose 配置启动 PostgreSQL、Redis、API 和 Celery Worker：
+
+```bash
+docker compose up -d --build
+```
+
+检查服务状态：
+
+```bash
+docker compose ps
+```
+
+查看服务日志：
+
+```bash
+docker compose logs -f api
+```
+
+```bash
+docker compose logs -f worker
+```
+
+Docker Compose 中：
+
+- `db` 使用 PostgreSQL 16 + pgvector。
+- `redis` 提供消息代理及结果存储。
+- `api` 运行 FastAPI。
+- `worker` 负责执行 Celery 匹配任务。
+
+现有 Compose 配置通过 `DEV_DB_NAME` 指定开发数据库，通过服务名 `db` 和 `redis` 连接容器内部服务。
+
+需要注意，首次初始化脚本只会在 PostgreSQL 数据卷首次创建时自动执行。已有数据卷不会重复运行初始化 SQL。
+
+使用新数据库时，必须确保所需数据库表及迁移已正确应用，包括 `match_dispatch`。
+
+### 3.4 手动启动 FastAPI
+
+如果只使用 Docker 启动 PostgreSQL 和 Redis，也可以在宿主机运行 FastAPI：
+
+```bash
+docker compose up -d db redis
+```
+
+然后执行：
+
+```bash
+.venv/bin/python -m uvicorn backend.main:app \
+  --reload \
+  --host 127.0.0.1 \
+  --port 8000
+```
+
+Windows PowerShell 手动启动 API：
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+需要保证 `.env` 中的 `DATABASE_URL`、`JWT_SECRET` 等配置有效；本地实际 API 运行使用可访问的开发数据库，不可使用仅供 Mock 测试的 `s2_mvp_ci_tests` 占位地址。
+
+如果 Docker Compose 的 `api` 服务已经占用了 8000 端口，不应再在相同端口启动第二个 FastAPI 实例。
+
+### 3.5 访问 API 文档
+
+启动后可以访问：
+
+- Swagger UI：`http://127.0.0.1:8000/docs`
+- OpenAPI JSON：`http://127.0.0.1:8000/openapi.json`
+- 健康检查：`http://127.0.0.1:8000/health`
+
+验证服务连接：
+
+```bash
+curl http://127.0.0.1:8000/health
+```
+
+预期成功响应：
+
+```json
+{
+  "status": "ok",
+  "database": "connected"
+}
+```
+
+该接口确认 FastAPI 可以连接 PostgreSQL，不代表 Redis 或 Celery Worker 已完成实际任务执行。
+
+## 4. API 接口
+
+统一接口基础路径：
+
+`/api/v1`
+
+### 4.1 身份认证
+
+| 方法 | 路径 | 功能 |
+|---|---|---|
+| POST | `/auth/login` | 用户登录并获取 JWT |
+| GET | `/auth/me` | 查询当前认证用户 |
+
+登录请求示例：
+
+```json
+{
+  "username": "research_demo",
+  "password": "YOUR_PASSWORD"
+}
+```
+
+登录成功后，服务器返回 JWT Token 及用户信息。
+
+需要认证的接口通过以下请求头传递 Token：
+
+```text
+Authorization: Bearer YOUR_TOKEN
+```
+
+JWT 使用 HS256 签名，有效期为 2 小时。
+
+支持的角色为：
+
+- `researcher`：科研人员。
+- `enterprise`：企业用户。
+
+### 4.2 科研成果与企业需求
+
+| 方法 | 路径 | 功能 |
+|---|---|---|
+| GET | `/achievements` | 科研成果列表及筛选 |
+| GET | `/achievements/{achievement_id}` | 科研成果详情 |
+| GET | `/demands` | 企业需求列表及筛选 |
+| GET | `/demands/{demand_id}` | 企业需求详情 |
+
+列表接口支持分页：
+
+```text
+?page=1&page_size=20
+```
+
+成果列表支持技术领域、发表年份、TRL、关键词及发布状态等筛选。
+
+需求列表支持技术领域、TRL、地区、业务状态、合作方式及发布状态等筛选。
+
+发布状态筛选支持 `all`、`unpublished` 和 `mine`。
+
+### 4.3 标签与分类
+
+| 方法 | 路径 | 功能 |
+|---|---|---|
+| GET | `/taxonomy` | 获取分类字典 |
+| GET | `/achievements/{achievement_id}/tags` | 获取成果标签 |
+| GET | `/demands/{demand_id}/tags` | 获取需求标签 |
+
+分类体系以项目 `data/spec/taxonomy_v0.1.md` 为依据，提供 11 个分类维度。
+
+### 4.4 匹配结果
+
+| 方法 | 路径 | 功能 |
+|---|---|---|
+| GET | `/demands/{demand_id}/matches` | 查询需求匹配的科研成果 |
+| GET | `/achievements/{achievement_id}/matches` | 查询成果匹配的企业需求 |
+| GET | `/matches/{match_id}` | 查询完整匹配详情 |
+
+列表接口支持：
+
+- `page`：页码。
+- `page_size`：每页记录数。
+- `min_score`：最低匹配分数，范围 0–100。
+- `is_stale`：是否查询失效匹配结果。
+
+匹配详情包含评分、匹配原因、关联成果与需求摘要，以及风险、证据和模型版本等字段。
+
+匹配结果由 S-10 计算并写入数据库，S-11 仅负责查询和数据返回。
+
+## 5. 发布与异步匹配
+
+### 5.1 发布接口
+
+| 方法 | 路径 | 权限 |
+|---|---|---|
+| POST | `/achievements` | researcher |
+| POST | `/demands` | enterprise |
+
+科研成果发布请求示例：
+
+```json
+{
+  "achievement_id": "EXISTING_ACHIEVEMENT_ID",
+  "updates": {}
+}
+```
+
+企业需求发布请求示例：
+
+```json
+{
+  "demand_id": "EXISTING_DEMAND_ID",
+  "updates": {}
+}
+```
+
+当前 MVP 仅支持发布数据库中已有且尚未发布的记录，不支持通过发布接口创建新业务记录或修改正文内容，因此 `updates` 必须为空对象。
+
+发布成功后：
+
+1. 检查 JWT 身份与角色权限。
+2. 检查业务记录是否存在且尚未发布。
+3. 在同一数据库事务内更新发布状态并创建 `match_dispatch` 投递记录。
+4. 提交数据库事务。
+5. 向 Celery 投递对应的 S-10 匹配任务。
+6. 返回 `run_id`，用于后续任务状态查询。
+
+### 5.2 任务状态查询
+
+```text
+GET /api/v1/pipeline-runs/{run_id}
+```
+
+该接口需要有效 JWT Token。
+
+支持的状态：
+
+| 状态 | 含义 |
+|---|---|
+| `running` | 任务正在执行 |
+| `success` | 任务成功完成 |
+| `partial` | 任务部分完成 |
+| `failed` | 任务执行失败 |
+
+响应包含：
+
+- `run_id`
+- `stage`
+- `status`
+- `started_at`
+- `finished_at`
+
+状态查询读取数据库中的 `pipeline_run` 记录。任务刚提交但 Worker 尚未创建该记录时，查询可能暂时返回 404。
+
+### 5.3 任务投递失败重试
+
+```text
+POST /api/v1/pipeline-runs/{run_id}/retry
+```
+
+该接口用于恢复匹配任务**投递失败**，并非任意重跑已执行的匹配任务。
+
+重试需要满足：
+
+- 用户已认证。
+- 操作者为原始发布者，且角色正确。
+- 业务记录的发布归属仍然有效。
+- 匹配任务尚未进入 `pipeline_run`。
+- `match_dispatch` 状态为 `retryable`，或为超过超时阈值的 `submitting`。
+
+符合条件的任务将复用原始 `run_id` 进行重新投递，成功接收时返回 HTTP 202。
+
+系统通过持久化 `match_dispatch` 记录维护任务投递状态，降低消息代理暂时不可用时任务丢失的风险。
+
+## 6. 合作意向管理
+
+| 方法 | 路径 | 功能 |
+|---|---|---|
+| POST | `/intents` | 创建合作意向 |
+| GET | `/intents` | 查询合作意向列表 |
+| POST | `/intents/{intent_id}/confirm` | 确认合作意向 |
+| POST | `/intents/{intent_id}/decline` | 拒绝合作意向 |
+| GET | `/intents/{intent_id}/contact` | 获取模拟联系人 |
+
+所有合作意向接口均需要 JWT 认证，并根据业务双方的参与关系执行权限检查。
+
+### 6.1 创建合作意向
+
+请求示例：
+
+```json
+{
+  "achievement_id": "ach_openalex_W4200428349",
+  "demand_id": "dem_005"
+}
+```
+
+创建合作意向要求成果与需求均已发布，并且操作者为相关业务记录的参与方。
+
+系统防止同一成果和需求组合重复创建合作意向。
+
+### 6.2 确认与拒绝
+
+新建合作意向处于 `expressed` 状态。
+
+符合权限要求的接收方可以执行：
+
+- `confirm`：将状态改为 `confirmed`。
+- `decline`：将状态改为 `declined`。
+
+只有处于 `expressed` 状态的合作意向允许确认或拒绝，已经完成状态变更的合作意向不能重复确认。
+
+### 6.3 模拟联系人
+
+只有已确认合作且已开放联系方式的业务双方可以查询联系人。
+
+返回数据包含：
+
+```json
+{
+  "researcher_contact": {
+    "name": "科研方演示联系人",
+    "email": "researcher@example.invalid",
+    "phone": "000-0000-0001"
+  },
+  "enterprise_contact": {
+    "name": "企业方演示联系人",
+    "email": "enterprise@example.invalid",
+    "phone": "000-0000-0002"
+  },
+  "is_simulated": true
+}
+```
+
+以上为联系人数据字段示例。实际接口响应还包含 `code`、`message`、`data` 及合作状态等字段。
+
+联系人均为模拟数据，不代表真实个人联系方式。
+
+## 7. 响应格式与错误处理
+
+业务接口通常采用统一响应格式：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {}
+}
+```
+
+常见错误码：
+
+| HTTP 状态 | 业务错误码 | 说明 |
+|---|---|---|
+| 400 | 40001 | 请求错误 |
+| 401 | 40101 | 未认证或 Token 无效 |
+| 403 | 40301 | 无访问权限 |
+| 404 | 40401 | 业务记录不存在 |
+| 409 | 40901 | 资源状态冲突 |
+| 422 | 42201 | 参数验证失败 |
+| 500 | 50001 | 内部服务错误 |
+| 503 | 50301 | 服务暂时不可用，例如匹配任务投递失败 |
+
+业务异常示例：
+
+```json
+{
+  "code": 40901,
+  "message": "Record already published",
+  "data": null
+}
+```
+
+注意：未注册路由的默认 404 响应可能仍使用 FastAPI/Starlette 的 `detail` 格式，不应假定全部框架级错误均已统一。
+
+详细字段、参数及响应结构以项目 API 接口契约及 Swagger/OpenAPI 为准。
+
+## 8. 测试与验证
+
+### 8.1 自动化测试
+
+自动化 pytest 用例通过 `tests/conftest.py` 提供仅供 Mock 测试的 `DATABASE_URL` 和 `JWT_SECRET` 默认占位值；不需要创建名为 `s2_mvp_ci_tests` 的数据库。API 运行、真实 HTTP 冒烟和数据库集成测试则必须使用实际可访问的开发数据库。Mock 用例不验证数据库表结构、SQL 执行或迁移是否已应用。
+
+在项目根目录执行（macOS / Linux）：
+
+```bash
+.venv/bin/python -m pytest tests/ -v
+```
+
+Windows PowerShell 执行全部 pytest：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests
+```
+
+检查后端覆盖率（macOS / Linux）：
+
+```bash
+.venv/bin/python -m pytest tests/ \
+  --cov=backend \
+  --cov-branch \
+  --cov-report=term-missing
+```
+
+Windows PowerShell 覆盖率命令：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests --cov=backend --cov-branch --cov-report=term-missing
+```
+
+以下为 **2026-11-29 在 PR #39 最新代码提交 `defb268` 上重跑的结果**：
+
+| 指标 | 结果 |
+|---|---:|
+| 自动化测试 | 305 passed |
+| 失败 | 0 |
+| 后端总体覆盖率 | 80% |
+| Publishing API 覆盖率 | 98% |
+| Match dispatch 覆盖率 | 95% |
+| Pipeline status/retry 覆盖率 | 94% |
+
+上述自动化测试包含其他工作流的既有测试，S-11 新增测试主要验证 API 契约、认证、成果与需求查询、发布事务、匹配查询、合作意向及任务投递和恢复逻辑。
+
+部分测试使用 MagicMock 模拟数据库或异步任务依赖，不等同于完整真实环境端到端测试。
+
+**测试范围说明：**
+
+本 PR 新增的 API 自动化测试主要使用 FastAPI TestClient、MagicMock 和依赖覆盖，验证接口逻辑、权限控制、响应结构及异常处理。
+
+这些测试不会连接真实 PostgreSQL 数据库，因此不能验证实际 SQL 执行、数据库 schema、迁移应用情况或数据库连接稳定性。
+
+真实 HTTP 冒烟测试单独执行，用于验证开发环境中现有业务数据的接口读取结果，不等同于完整数据库集成验收。真实 SQL/schema 集成测试可在后续独立测试环境中补充。
+
+### 8.2 真实 API 集成冒烟测试
+
+启动 FastAPI 和真实开发数据库服务后执行。脚本只通过 `__main__` 运行真实 HTTP 请求，`pytest` 不应将 `run_*` 函数当成 Mock API 单测收集。
+
+运行前需要有效的 `DATABASE_URL`、`JWT_SECRET`，以及演示账号 `research_demo` / `enterprise_demo` 的密码。脚本默认交互式询问密码；也可事先设置 `SMOKE_RESEARCHER_PASSWORD` 和 `SMOKE_ENTERPRISE_PASSWORD`（请勿提交凭据到 Git）。
+
+macOS / Linux：
+
+```bash
+.venv/bin/python tests/smoke_test_s11.py
+```
+
+如需检查已有任务状态：
+
+```bash
+.venv/bin/python tests/smoke_test_s11.py \
+  --run-id run_09555ebb6d154cc9837fdbd2e069212c
+```
+
+示例中的 `run_09555...` 是 2026-11-28 冒烟记录中的任务 ID；数据库重置或切换开发库后可能不存在，运行前请替换为当前库中实际存在的 `run_id`。
+
+Windows PowerShell：
+
+```powershell
+.\.venv\Scripts\python.exe tests\smoke_test_s11.py --run-id run_09555ebb6d154cc9837fdbd2e069212c
+```
+
+脚本默认使用 `http://127.0.0.1:8000`，需要连接其他主机时可通过 `--base` 指定。Windows 若要使用环境变量提供演示密码，可在当前 PowerShell 会话设置 `$env:SMOKE_RESEARCHER_PASSWORD` 与 `$env:SMOKE_ENTERPRISE_PASSWORD`，不要把密码写入仓库文件。
+
+该脚本使用 S-13 演示账号及数据：
+
+- 科研账号：`research_demo`
+- 企业账号：`enterprise_demo`
+- 科研成果：`ach_openalex_W4200428349`
+- 企业需求：`dem_005`
+
+脚本通过 `httpx` 发送真实 HTTP 请求，验证认证、业务数据、匹配关系、合作意向及已有匹配任务状态。
+
+最近一次真实 HTTP 验证结果（2026-11-28；使用已有 `run_id` 核查任务状态）：
+
+| 指标 | 结果 |
+|---|---:|
+| 冒烟测试检查数 | 37 |
+| 通过 | 37 |
+| 失败 | 0 |
+| 跳过 | 0 |
+
+详细测试过程与结果见：
+
+`docs/09-项目管理/S-11_后端API集成冒烟测试报告_2026-11-28.md`
+
+## 9. 常见问题
+
+### 9.1 `DATABASE_URL is not set`
+
+检查 `.env` 是否存在，确认 `DATABASE_URL` 已正确配置。
+
+### 9.2 `DATABASE_URL must point to an s2_mvp_* development database`
+
+后端包含开发数据库名称校验。检查连接目标，不要将数据库地址修改为冻结验收库。
+
+### 9.3 `JWT_SECRET is not configured`
+
+检查 `.env` 中是否配置 `JWT_SECRET`。修改后重新启动 FastAPI。
+
+### 9.4 API 返回 HTTP 401 或 403
+
+检查是否提供有效 Bearer Token，以及当前用户角色是否拥有对应操作权限。
+
+### 9.5 发布接口返回 HTTP 409
+
+业务记录可能已发布。当前 MVP 不允许重复发布同一记录。
+
+### 9.6 Celery 投递失败，返回 HTTP 503
+
+检查 Redis 和 Celery Worker：
+
+```bash
+docker compose ps
+docker compose logs --tail=100 redis
+docker compose logs --tail=100 worker
+```
+
+检查 `match_dispatch` 的投递状态。若任务满足恢复条件，可由原发布者调用 retry 接口。
+
+不要直接对已执行任务重复投递。
+
+### 9.7 匹配任务状态查询返回 HTTP 404
+
+确认 `run_id` 正确，并检查该任务是否已经在数据库中生成 `pipeline_run` 记录。
+
+`match_dispatch` 记录存在不一定表示 Worker 已经开始执行。
+
+### 9.8 Swagger 页面无法访问
+
+确认 FastAPI 正在运行，检查 `8000` 端口是否被其他服务占用：
+
+```bash
+docker compose ps
+```
+
+如果已经启动 Compose 的 `api` 服务，无需再启动另一个使用相同端口的 Uvicorn 进程。
+
+## 10. 当前测试范围与限制
+
+当前 S-11 核心 API 已实现，Mock 自动化测试通过；真实只读 HTTP 冒烟测试 **37 项通过、0 项失败、0 项跳过**。S-13 主匹配对双端可见性及详情验证通过，已有 Celery 匹配任务状态查询也通过。该结果证明现有接口及业务数据查询符合本次冒烟验收范围，不代表已完成新发布触发的全链路或故障注入验收。
+
+尚未在本次真实冒烟测试中覆盖：
+
+- 新发布操作触发的完整 Celery 执行链。
+- Redis 实际断连后的恢复流程。
+- 并发任务投递及重复执行保护。
+- 新合作意向创建、确认与拒绝的真实写入流程。
+
+其中部分业务逻辑已有单元或模拟 API 测试覆盖。真实故障注入及并发场景可在后续系统集成验收中补充。
+
+## 11. 相关文档
+
+- `data/spec/data_contract_v0.1.md`：数据契约。
+- `data/spec/taxonomy_v0.1.md`：技术分类体系。
+- `docs/02-需求分析/数据API契约_v0.1.2.md`：详细端点与数据结构说明。
+- `docs/09-项目管理/S-11_后端API集成冒烟测试报告_2026-11-28.md`：真实 API 集成测试结果。
+- `.env.example`：本地环境配置模板。
+- `docker-compose.yml`：服务部署及运行配置。
+
+## 12. 版本记录
+
+| 版本 | 变更内容 | 负责人 |
+|---|---|---|
+| v0.1.2（2026-11-28） | 补充 S-11 后端 API 运行与测试说明、跨平台命令；更新 Stage 3 真实 HTTP 冒烟结果为 37 PASS / 0 FAIL / 0 SKIP；确认 S-13 主匹配对双端查询与已有任务状态核查通过，保留 Mock 测试范围说明。 | 朱柔璇（BE1） |
