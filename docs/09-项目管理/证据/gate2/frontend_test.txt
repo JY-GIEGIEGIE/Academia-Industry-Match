@@ -1,0 +1,54 @@
+
+> academia-industry-match-frontend@0.1.0 test
+> node --import tsx --test src/mock/api.test.ts src/api/client.test.ts src/composables/usePipelineRun.test.ts src/utils/display.test.ts src/utils/recommendationsRoute.test.ts
+
+✔ HTTP is the default and authenticates requests with the current token (19.403ms)
+✔ HTTP keeps business errors and transport status, including early pipeline 404s (3.0219ms)
+✔ HTTP encodes path and query values while preserving false and zero (1.393ms)
+✔ HTTP sends intent filters once and keeps server pagination (0.5762ms)
+✔ HTTP retries the encoded pipeline run via POST and preserves conflicts (0.7685ms)
+✔ HTTP normalizes both intent contact formats and respects explicit disclosure flags (0.6408ms)
+✔ auth restores a saved token, clears on HTTP 401, and logs in and out (99.3793ms)
+✔ catalog caches successful loads and refreshes publication data on demand (7.2898ms)
+✔ Mock runs the publish and intent workflows for both demo accounts (10.2036ms)
+✔ Mock restores publication, intent, and pipeline state from browser sessionStorage (0.7807ms)
+✔ polls immediately, then every two seconds until success (2.4617ms)
+✔ treats early HTTP 404s as queued and recovers on a later poll (0.382ms)
+✔ stops retrying HTTP 404s after the first ten seconds and offers a manual query (0.5911ms)
+✔ stops automatic polling on partial (0.291ms)
+✔ stops automatic polling on failed (0.2007ms)
+✔ pauses at 60 seconds and keeps each manual refresh to a single query (0.673ms)
+✔ an injected timeout pauses even when the in-flight request has not resolved (0.3266ms)
+✔ stop clears the poll timer and the deadline timer (0.2159ms)
+✔ scope disposal ignores late responses and never schedules another poll (0.453ms)
+✔ retry of a task missing past the queue window starts a fresh polling cycle (0.5326ms)
+✔ a retry conflict refreshes the original run immediately and shows a status message (0.3739ms)
+✔ a late retry response cannot restart tracking after the run changes (0.2218ms)
+✔ 20 unique pair fixtures preserve privacy, versions, provenance and excerpt limits (1.4011ms)
+✔ taxonomy uses all 11 API dimensions, complete enum sets and string codes (0.8365ms)
+✔ achievement and demand lists use the contract pagination shape (1.2506ms)
+✔ recommendations for both roles resolve the same pair with summary fields (0.6739ms)
+✔ pagination and minimum-score filter report correct counts without duplicate rows (0.3367ms)
+✔ stale and unfinished risks stay null instead of becoming low risk (0.2488ms)
+✔ invalid parameters and missing objects return contract error codes (0.2036ms)
+✔ responses are isolated copies, so frontend edits cannot alter source fixtures (100.7649ms)
+✔ snippet source labels support S-10 references, repeated snippets, and legacy fields (0.7504ms)
+✔ metric values keep missing values and blank units distinct (0.2763ms)
+✔ metric units are appended to numbers, comparisons, and ranges (0.17ms)
+✔ metric text and values already carrying units retain their original wording (0.1212ms)
+✔ metric verification requires a recorded achievement value (0.11ms)
+✔ intent permissions follow the pair publishers, initiator, status, and disclosure flag (0.9424ms)
+✔ intent creation guidance points to the current role’s publication only when unpublished (0.1834ms)
+✔ intent initiator copy names the other party and only pending intents ask for confirmation (0.7648ms)
+✔ intent match links require a stored match ID (0.1736ms)
+✔ recommendation links get a default view from the signed-in role (1.6145ms)
+✔ an incompatible view drops its object without losing the other filters (0.2837ms)
+✔ returning to the same view restores the selected object, filters, and page (0.1321ms)
+ℹ tests 42
+ℹ suites 0
+ℹ pass 42
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 293.9917

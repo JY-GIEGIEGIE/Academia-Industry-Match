@@ -1,0 +1,35 @@
+{
+  "captured_at": "2026-11-28T23:38:08.866663Z",
+  "base_url": "http://127.0.0.1:8080",
+  "summary": {
+    "process": "docker restart aim-api aim-worker aim-web; wait until all healthy",
+    "all_healthy": true,
+    "db_match": [
+      "match_dem_005_ach_openalex_W4200428349",
+      69.17,
+      "qwen3.8-flash",
+      "v0.1"
+    ],
+    "db_intent": [
+      "intent_0faff009447b4181ac832e3d10799b4f",
+      "confirmed",
+      true
+    ],
+    "db_achievement": [
+      "ach_openalex_W4200428349",
+      "user_research_demo",
+      "published",
+      "2026-11-28 22:15:18.946361+08:00"
+    ],
+    "db_demand": [
+      "dem_005",
+      "user_enterprise_demo",
+      "active",
+      "2026-11-28 22:24:41.243377+08:00"
+    ],
+    "api_score": 69.17,
+    "api_has_risk": true,
+    "api_has_evidence": true,
+    "api_ok": true
+  }
+}

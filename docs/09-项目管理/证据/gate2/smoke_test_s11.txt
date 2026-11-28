@@ -1,0 +1,231 @@
+PASS | Login research_demo
+PASS | Role research_demo
+PASS | JWT /me research_demo
+PASS | JWT identity research_demo
+PASS | Login enterprise_demo
+PASS | Role enterprise_demo
+PASS | JWT /me enterprise_demo
+PASS | JWT identity enterprise_demo
+PASS | Achievement detail
+PASS | Achievement detail ID
+PASS | Achievement detail published
+PASS | Demand detail
+PASS | Demand detail ID
+PASS | Demand detail published
+PASS | Achievement tags
+PASS | Demand tags
+PASS | Achievement matches page 1
+  Achievement matches: 13 result(s)
+PASS | Demand matches page 1
+  Demand matches: 47 result(s)
+PASS | Main S-13 demo pair exists on both sides
+PASS | Match detail match_dem_005_ach_openalex_W4403341708
+PASS | Match match_dem_005_ach_openalex_W4403341708 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4403341708 achievement reference
+  Matched achievement: ach_openalex_W4403341708
+PASS | Match detail match_dem_005_ach_openalex_W4200428349
+PASS | Match match_dem_005_ach_openalex_W4200428349 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4200428349 achievement reference
+  Matched achievement: ach_openalex_W4200428349
+PASS | Match detail match_dem_005_ach_openalex_W4416332007
+PASS | Match match_dem_005_ach_openalex_W4416332007 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4416332007 achievement reference
+  Matched achievement: ach_openalex_W4416332007
+PASS | Match detail match_dem_005_ach_openalex_W7203687046
+PASS | Match match_dem_005_ach_openalex_W7203687046 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W7203687046 achievement reference
+  Matched achievement: ach_openalex_W7203687046
+PASS | Match detail match_dem_005_ach_openalex_W4409366487
+PASS | Match match_dem_005_ach_openalex_W4409366487 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4409366487 achievement reference
+  Matched achievement: ach_openalex_W4409366487
+PASS | Match detail match_dem_005_ach_openalex_W3003387392
+PASS | Match match_dem_005_ach_openalex_W3003387392 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W3003387392 achievement reference
+  Matched achievement: ach_openalex_W3003387392
+PASS | Match detail match_dem_005_ach_openalex_W4407807954
+PASS | Match match_dem_005_ach_openalex_W4407807954 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4407807954 achievement reference
+  Matched achievement: ach_openalex_W4407807954
+PASS | Match detail match_dem_005_ach_openalex_W7164817438
+PASS | Match match_dem_005_ach_openalex_W7164817438 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W7164817438 achievement reference
+  Matched achievement: ach_openalex_W7164817438
+PASS | Match detail match_dem_005_ach_openalex_W4406001061
+PASS | Match match_dem_005_ach_openalex_W4406001061 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4406001061 achievement reference
+  Matched achievement: ach_openalex_W4406001061
+PASS | Match detail match_dem_005_ach_openalex_W7123444443
+PASS | Match match_dem_005_ach_openalex_W7123444443 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W7123444443 achievement reference
+  Matched achievement: ach_openalex_W7123444443
+PASS | Match detail match_dem_005_ach_openalex_W7162863480
+PASS | Match match_dem_005_ach_openalex_W7162863480 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W7162863480 achievement reference
+  Matched achievement: ach_openalex_W7162863480
+PASS | Match detail match_dem_005_ach_openalex_W3114493777
+PASS | Match match_dem_005_ach_openalex_W3114493777 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W3114493777 achievement reference
+  Matched achievement: ach_openalex_W3114493777
+PASS | Match detail match_dem_005_ach_openalex_W4205702745
+PASS | Match match_dem_005_ach_openalex_W4205702745 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4205702745 achievement reference
+  Matched achievement: ach_openalex_W4205702745
+PASS | Match detail match_dem_005_ach_openalex_W4399767095
+PASS | Match match_dem_005_ach_openalex_W4399767095 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4399767095 achievement reference
+  Matched achievement: ach_openalex_W4399767095
+PASS | Match detail match_dem_005_ach_openalex_W4416381698
+PASS | Match match_dem_005_ach_openalex_W4416381698 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4416381698 achievement reference
+  Matched achievement: ach_openalex_W4416381698
+PASS | Match detail match_dem_005_ach_openalex_W4390535257
+PASS | Match match_dem_005_ach_openalex_W4390535257 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4390535257 achievement reference
+  Matched achievement: ach_openalex_W4390535257
+PASS | Match detail match_dem_005_ach_openalex_W7204767311
+PASS | Match match_dem_005_ach_openalex_W7204767311 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W7204767311 achievement reference
+  Matched achievement: ach_openalex_W7204767311
+PASS | Match detail match_dem_005_ach_openalex_W4383815174
+PASS | Match match_dem_005_ach_openalex_W4383815174 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4383815174 achievement reference
+  Matched achievement: ach_openalex_W4383815174
+PASS | Match detail match_dem_005_ach_openalex_W4410942599
+PASS | Match match_dem_005_ach_openalex_W4410942599 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4410942599 achievement reference
+  Matched achievement: ach_openalex_W4410942599
+PASS | Match detail match_dem_005_ach_openalex_W3214463616
+PASS | Match match_dem_005_ach_openalex_W3214463616 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W3214463616 achievement reference
+  Matched achievement: ach_openalex_W3214463616
+PASS | Match detail match_dem_005_ach_openalex_W4407202389
+PASS | Match match_dem_005_ach_openalex_W4407202389 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4407202389 achievement reference
+  Matched achievement: ach_openalex_W4407202389
+PASS | Match detail match_dem_005_ach_openalex_W7204187037
+PASS | Match match_dem_005_ach_openalex_W7204187037 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W7204187037 achievement reference
+  Matched achievement: ach_openalex_W7204187037
+PASS | Match detail match_dem_005_ach_openalex_W7127158161
+PASS | Match match_dem_005_ach_openalex_W7127158161 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W7127158161 achievement reference
+  Matched achievement: ach_openalex_W7127158161
+PASS | Match detail match_dem_005_ach_openalex_W4403922434
+PASS | Match match_dem_005_ach_openalex_W4403922434 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4403922434 achievement reference
+  Matched achievement: ach_openalex_W4403922434
+PASS | Match detail match_dem_005_ach_openalex_W7160174989
+PASS | Match match_dem_005_ach_openalex_W7160174989 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W7160174989 achievement reference
+  Matched achievement: ach_openalex_W7160174989
+PASS | Match detail match_dem_005_ach_openalex_W3003014070
+PASS | Match match_dem_005_ach_openalex_W3003014070 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W3003014070 achievement reference
+  Matched achievement: ach_openalex_W3003014070
+PASS | Match detail match_dem_005_ach_openalex_W4401198511
+PASS | Match match_dem_005_ach_openalex_W4401198511 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4401198511 achievement reference
+  Matched achievement: ach_openalex_W4401198511
+PASS | Match detail match_dem_005_ach_openalex_W4213213078
+PASS | Match match_dem_005_ach_openalex_W4213213078 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4213213078 achievement reference
+  Matched achievement: ach_openalex_W4213213078
+PASS | Match detail match_dem_005_ach_openalex_W4415108675
+PASS | Match match_dem_005_ach_openalex_W4415108675 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4415108675 achievement reference
+  Matched achievement: ach_openalex_W4415108675
+PASS | Match detail match_dem_005_ach_openalex_W4413607194
+PASS | Match match_dem_005_ach_openalex_W4413607194 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4413607194 achievement reference
+  Matched achievement: ach_openalex_W4413607194
+PASS | Match detail match_dem_005_ach_openalex_W4409773987
+PASS | Match match_dem_005_ach_openalex_W4409773987 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4409773987 achievement reference
+  Matched achievement: ach_openalex_W4409773987
+PASS | Match detail match_dem_005_ach_openalex_W4390073393
+PASS | Match match_dem_005_ach_openalex_W4390073393 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4390073393 achievement reference
+  Matched achievement: ach_openalex_W4390073393
+PASS | Match detail match_dem_005_ach_openalex_W4401512079
+PASS | Match match_dem_005_ach_openalex_W4401512079 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4401512079 achievement reference
+  Matched achievement: ach_openalex_W4401512079
+PASS | Match detail match_dem_005_ach_openalex_W4293238043
+PASS | Match match_dem_005_ach_openalex_W4293238043 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4293238043 achievement reference
+  Matched achievement: ach_openalex_W4293238043
+PASS | Match detail match_dem_005_ach_openalex_W7162324817
+PASS | Match match_dem_005_ach_openalex_W7162324817 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W7162324817 achievement reference
+  Matched achievement: ach_openalex_W7162324817
+PASS | Match detail match_dem_005_ach_openalex_W4224991949
+PASS | Match match_dem_005_ach_openalex_W4224991949 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4224991949 achievement reference
+  Matched achievement: ach_openalex_W4224991949
+PASS | Match detail match_dem_005_ach_openalex_W4200573885
+PASS | Match match_dem_005_ach_openalex_W4200573885 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4200573885 achievement reference
+  Matched achievement: ach_openalex_W4200573885
+PASS | Match detail match_dem_005_ach_openalex_W4292084314
+PASS | Match match_dem_005_ach_openalex_W4292084314 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4292084314 achievement reference
+  Matched achievement: ach_openalex_W4292084314
+PASS | Match detail match_dem_005_ach_openalex_W4385690195
+PASS | Match match_dem_005_ach_openalex_W4385690195 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4385690195 achievement reference
+  Matched achievement: ach_openalex_W4385690195
+PASS | Match detail match_dem_005_ach_openalex_W4401101842
+PASS | Match match_dem_005_ach_openalex_W4401101842 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4401101842 achievement reference
+  Matched achievement: ach_openalex_W4401101842
+PASS | Match detail match_dem_005_ach_openalex_W4392013241
+PASS | Match match_dem_005_ach_openalex_W4392013241 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4392013241 achievement reference
+  Matched achievement: ach_openalex_W4392013241
+PASS | Match detail match_dem_005_ach_openalex_W4408535191
+PASS | Match match_dem_005_ach_openalex_W4408535191 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4408535191 achievement reference
+  Matched achievement: ach_openalex_W4408535191
+PASS | Match detail match_dem_005_ach_openalex_W4381333247
+PASS | Match match_dem_005_ach_openalex_W4381333247 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4381333247 achievement reference
+  Matched achievement: ach_openalex_W4381333247
+PASS | Match detail match_dem_005_ach_openalex_W3168637836
+PASS | Match match_dem_005_ach_openalex_W3168637836 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W3168637836 achievement reference
+  Matched achievement: ach_openalex_W3168637836
+PASS | Match detail match_dem_005_ach_openalex_W4210818813
+PASS | Match match_dem_005_ach_openalex_W4210818813 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4210818813 achievement reference
+  Matched achievement: ach_openalex_W4210818813
+PASS | Match detail match_dem_005_ach_openalex_W4415380266
+PASS | Match match_dem_005_ach_openalex_W4415380266 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4415380266 achievement reference
+  Matched achievement: ach_openalex_W4415380266
+PASS | Match detail match_dem_005_ach_openalex_W4294842646
+PASS | Match match_dem_005_ach_openalex_W4294842646 belongs to demand
+PASS | Match match_dem_005_ach_openalex_W4294842646 achievement reference
+  Matched achievement: ach_openalex_W4294842646
+PASS | researcher intents page 1
+PASS | enterprise intents page 1
+PASS | Both parties see same intent IDs
+PASS | Intent state consistency intent_0faff009447b4181ac832e3d10799b4f
+PASS | researcher contact access intent_0faff009447b4181ac832e3d10799b4f
+PASS | Simulated contacts researcher
+PASS | enterprise contact access intent_0faff009447b4181ac832e3d10799b4f
+PASS | Simulated contacts enterprise
+PASS | Pipeline run run_97af0a9f8e174c61a05fd852ee3b6f73
+PASS | Pipeline run ID run_97af0a9f8e174c61a05fd852ee3b6f73
+PASS | Pipeline valid status run_97af0a9f8e174c61a05fd852ee3b6f73
+PASS | Pipeline completed run_97af0a9f8e174c61a05fd852ee3b6f73
+PASS | Pipeline run run_bdadf6ff79424fc2bf7812fe2e3eb2d9
+PASS | Pipeline run ID run_bdadf6ff79424fc2bf7812fe2e3eb2d9
+PASS | Pipeline valid status run_bdadf6ff79424fc2bf7812fe2e3eb2d9
+PASS | Pipeline completed run_bdadf6ff79424fc2bf7812fe2e3eb2d9
+
+========== S-11 SMOKE TEST ==========
+Passed:  176
+Failed:  0
+Skipped: 0
+=====================================

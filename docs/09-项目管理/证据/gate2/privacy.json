@@ -1,0 +1,63 @@
+{
+  "captured_at": "2026-11-28T23:37:41.864811Z",
+  "base_url": "http://127.0.0.1:8080",
+  "intent_id": "intent_0faff009447b4181ac832e3d10799b4f",
+  "summary": {
+    "known_authors_checked": 11,
+    "known_institutions_checked": 5,
+    "author_or_institution_leaks": [],
+    "achievement_detail_has_author_fields": false,
+    "match_detail_has_author_fields": false,
+    "enterprise_display_name_is_alias": true,
+    "contact_views": 4,
+    "all_contacts_mock": true,
+    "intent_status": "confirmed",
+    "contact_revealed": true
+  },
+  "authors_checked": [
+    "Yong‐Heum Lee",
+    "Jiwon Jeong",
+    "Ho Jun Lee",
+    "Mingony Kim",
+    "Daseul Han",
+    "Hyoungchul Kim",
+    "Jong Min Yuk",
+    "Kyung‐Wan Nam",
+    "Kyung Yoon Chung",
+    "Hun‐Gi Jung",
+    "Seungho Yu"
+  ],
+  "institutions_checked": [
+    "Korea Institute of Science and Technology",
+    "Korea University of Science and Technology",
+    "Korea University",
+    "Korea Advanced Institute of Science and Technology",
+    "Dongguk University"
+  ],
+  "contacts": [
+    {
+      "viewer": "research_demo",
+      "name": "科研方演示联系人",
+      "email": "researcher@example.invalid",
+      "phone": "000-0000-0001"
+    },
+    {
+      "viewer": "research_demo",
+      "name": "企业方演示联系人",
+      "email": "enterprise@example.invalid",
+      "phone": "000-0000-0002"
+    },
+    {
+      "viewer": "enterprise_demo",
+      "name": "科研方演示联系人",
+      "email": "researcher@example.invalid",
+      "phone": "000-0000-0001"
+    },
+    {
+      "viewer": "enterprise_demo",
+      "name": "企业方演示联系人",
+      "email": "enterprise@example.invalid",
+      "phone": "000-0000-0002"
+    }
+  ]
+}

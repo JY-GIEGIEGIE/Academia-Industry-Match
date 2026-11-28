@@ -1,0 +1,504 @@
+{
+  "captured_at": "2026-11-28T23:37:19.550153Z",
+  "summary": {
+    "p1_matches_checked": 18,
+    "snippets_checked": 54,
+    "all_snippets_exact": true,
+    "all_risk_four_dimensions_ok": true,
+    "all_reason_ok": true,
+    "b2_nonnull_risk_or_evidence": 0,
+    "stale_match_rows": 0,
+    "pipeline_run_status_counts": {
+      "partial": 3,
+      "success": 1
+    }
+  },
+  "records": [
+    {
+      "match_id": "match_dem_005_ach_openalex_W4200428349",
+      "snippets": 4,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 78
+        },
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 73
+        },
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 41
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 55
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 3,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 88,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W4403341708",
+      "snippets": 4,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 61
+        },
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 85
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 55
+        },
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 41
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 2,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 93,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W4406001061",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 61
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 14
+        },
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 41
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 2,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 85,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W4407807954",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 41
+        },
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 200
+        },
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 199
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 2,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 92,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W4409366487",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 137
+        },
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 152
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 55
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 4,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 81,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W4416332007",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 200
+        },
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 97
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 55
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 2,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 84,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W7123444443",
+      "snippets": 4,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 76
+        },
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 77
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 36
+        },
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 41
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 2,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 100,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W7164817438",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 196
+        },
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 182
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 55
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 2,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 85,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W7203687046",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 130
+        },
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 93
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 55
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 2,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 91,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_006_ach_openalex_W4200428349",
+      "snippets": 2,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 78
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 43
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 2,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 100,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_018_ach_openalex_W4200428349",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 78
+        },
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 36
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 40
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 3,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 75,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_022_ach_openalex_W4200428349",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 78
+        },
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 20
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 23
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 2,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 89,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_037_ach_openalex_W4200428349",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.title_original",
+          "exact_substring": true,
+          "text_len": 123
+        },
+        {
+          "source_ref": "demand.title",
+          "exact_substring": true,
+          "text_len": 11
+        },
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 23
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 1,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 70,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_060_ach_openalex_W4200428349",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "demand.title",
+          "exact_substring": true,
+          "text_len": 12
+        },
+        {
+          "source_ref": "achievement.title_original",
+          "exact_substring": true,
+          "text_len": 123
+        },
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 78
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 1,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 83,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_061_ach_openalex_W4200428349",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 139
+        },
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 14
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 17
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 1,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 72,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_063_ach_openalex_W4200428349",
+      "snippets": 2,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 132
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 14
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 0,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 78,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_064_ach_openalex_W4200428349",
+      "snippets": 3,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.abstract_original",
+          "exact_substring": true,
+          "text_len": 132
+        },
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 16
+        },
+        {
+          "source_ref": "demand.expected_solution",
+          "exact_substring": true,
+          "text_len": 16
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 0,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 82,
+      "reason_ok": true
+    },
+    {
+      "match_id": "match_dem_066_ach_openalex_W4200428349",
+      "snippets": 2,
+      "snippet_checks": [
+        {
+          "source_ref": "achievement.title_original",
+          "exact_substring": true,
+          "text_len": 123
+        },
+        {
+          "source_ref": "demand.pain_point",
+          "exact_substring": true,
+          "text_len": 63
+        }
+      ],
+      "all_snippets_exact": true,
+      "metric_matches": 0,
+      "tag_matches": 1,
+      "risk_four_dimensions_ok": true,
+      "reason_len": 64,
+      "reason_ok": true
+    }
+  ]
+}

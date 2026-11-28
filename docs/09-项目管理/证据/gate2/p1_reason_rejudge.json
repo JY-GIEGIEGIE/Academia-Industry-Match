@@ -1,0 +1,139 @@
+{
+  "captured_at": "2026-11-28T23:46:28.270061Z",
+  "method": "qwen3.8-flash pointwise evidence-grounding rejudge with full structured context, temperature=0; not used as ground truth",
+  "summary": {
+    "checked": 18,
+    "supported": 18,
+    "unsupported": 0,
+    "errors": 0,
+    "all_supported": true
+  },
+  "records": [
+    {
+      "match_id": "match_dem_005_ach_openalex_W4200428349",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于电导率、空气稳定性、TRL等级及缺乏中试/成本数据的断言，均与结构化信息及原文证据一致，无冲突。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W4403341708",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于TRL差距、离子电导率数值（1.4 vs >=10）、成膜厚度及IP状态的断言均与提供的事实材料一致，无冲突。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W4406001061",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于技术方向匹配、TRL3低于需求5、电导率>1未达≥10及中试风险高的断言，均与提供的结构化信息及原文证据完全一致。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W4407807954",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由准确指出技术方向匹配（氟化核壳解决空气稳定性），正确识别TRL差距（4<5）及关键指标缺失（电导率、成本、成膜数据在材料中未提供），无冲突断言。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W4409366487",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于技术路线契合、电导率5低于10、未披露空气稳定性及IP风险（status unknown）的断言均与提供的事实材料一致，无冲突。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W4416332007",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于TRL差距、电导率未达标及空气稳定性匹配的描述均与结构化信息及原文证据一致，无冲突断言。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W7123444443",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于TRL差距、电导率及空气稳定性指标未达标的断言，均与结构化信息及原文证据完全一致，无冲突或虚构事实。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W7164817438",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于TRL差距、电导率指标不符及IP状态未知的断言均与结构化数据一致，技术方向匹配度描述符合事实。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_005_ach_openalex_W7203687046",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于电导率11.4 mS/cm、空气稳定性改善、TRL为3及缺乏中试/成本数据的断言，均与提供的结构化信息及原文证据一致，无冲突。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_006_ach_openalex_W4200428349",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于硫化物路线、16.1 mS/cm电导率、TRL 3低于需求4、未披露厚度及枝晶数据等断言，均与提供的结构化信息及原文证据一致。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_018_ach_openalex_W4200428349",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于TRL等级、技术方向一致性及缺乏低压力/锂金属兼容数据的断言，均与结构化信息及原文证据完全吻合，无冲突。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_022_ach_openalex_W4200428349",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由中关于TRL差距、缺乏宽温数据及复合膜工艺验证的断言，均与结构化信息及原文片段一致，无冲突。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_037_ach_openalex_W4200428349",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由准确指出锂/钠、固态/液态的技术路线差异，TRL 3低于要求4，且应用场景不匹配，所有断言均与材料事实一致。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_060_ach_openalex_W4200428349",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由准确指出需求为聚合物、成果为硫化物，技术路线不兼容；TRL3低于需求TRL4的事实与材料一致。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_061_ach_openalex_W4200428349",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由准确指出成果为硫化物电解质且具空气稳定性，符合耐湿需求；正确识别TRL 3低于要求4及未直接涉及压接工艺的风险，与材料一致。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_063_ach_openalex_W4200428349",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由准确指出成果为固态电解质（TRL3）而需求为液态添加剂（TRL4），并基于材料体系差异判定匹配风险高，与提供的事实及原文证据完全一致。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_064_ach_openalex_W4200428349",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "理由准确指出成果为固态电解质（TRL 3）而需求为液态电解液监控（TRL 4），技术路线与场景不匹配，且无联测方案，符合材料事实。",
+      "error": null
+    },
+    {
+      "match_id": "match_dem_066_ach_openalex_W4200428349",
+      "supported": true,
+      "unsupported_claims": [],
+      "judge_reason": "需求为水系钠电，成果为硫化物固态锂电。材料体系、离子类型及封装逻辑确实完全不同，P1关于技术路线严重不匹配且无法直接转化的断言与事实一致。",
+      "error": null
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+aim-api	academia-industry-match-api	Up 10 minutes (healthy)
+aim-pgvector	pgvector/pgvector:pg16	Up 8 hours (healthy)
+aim-redis	redis:7-alpine	Up 10 hours (healthy)
+aim-web	academia-industry-match-web	Up 10 minutes (healthy)
+aim-worker	academia-industry-match-worker	Up 10 minutes (healthy)

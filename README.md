@@ -3,6 +3,20 @@
 An agent-driven matching system for academic research outputs and industry needs. It structures paper metadata, aligns concepts across research and industry terminology, and uses LLM reranking to improve match quality.
 The MVP targets new energy battery materials and selected energy storage technologies.
 
+## Run the full MVP (second round)
+
+The second-round MVP runs the real publish → Celery match → two-sided recommendation → intent → mutual confirmation → mock contact flow on the development database `s2_mvp_20261125`.
+
+```bash
+cp .env.example .env   # fill local values; never commit .env
+docker compose up -d --build
+docker compose ps
+```
+
+Open `http://127.0.0.1:8080/` and sign in with the demo accounts `research_demo` / `enterprise_demo` (password from the local seed configuration). The acceptance evidence and limitations are recorded in [第二轮验收记录](docs/09-项目管理/第二轮验收记录_2026-11-25.md); the demo path is in [第二轮演示脚本](docs/09-项目管理/第二轮演示脚本_2026-11-25.md).
+
+Do not run `seed_demo.py --unbind`, `create_dev_db.py --recreate`, `load_db.py`, or `docker compose down -v` on a state that is being used for the demo.
+
 ## Run the frontend demo
 
 Run all commands below from the root of your cloned `Academia-Industry-Match` repository. No fixed drive, parent directory, or sibling handoff folder is required.
@@ -31,7 +45,7 @@ All links above resolve inside this repository. Private handoff packages and ful
 - `data/samples/` — 20 repo-safe achievement previews (abstracts truncated), 10 anonymized enterprise profiles, and 20 simulated demands.
 - `data/eval/` — 20 retrieval queries and 50 pair-label templates.
 - `scripts/data/` — OpenAlex fetch, cleaning, thin-slice build, seed generation, evaluation templates, and validation.
-- Current status: `v0.1-thin` — 100 real OpenAlex papers (6 main subfields × 15 + flow battery/supercapacitor × 5), generated 2026-11-17/18. See `data/manifests/summary_v0.1-thin.md`.
+- Current status: `v0.1.2` — final first-round data delivery (300 achievements, 100 demands, 25 simulated enterprises, 811 achievement tags); see [v0.1.2 release notes](docs/09-项目管理/v0.1.2_release_notes.md).
 
 Data policy: OpenAlex is the primary source; CNKI/Wanfang are not scraped; all enterprise/demand seeds are simulated and marked `is_simulated=true`; full abstracts stay local, and only truncated samples are committed because of publisher copyright.
 
