@@ -602,11 +602,13 @@ API 补充枚举的 label（taxonomy 未单列的 4 组）：
 |---|---|---|---|
 | risk | object / null | 是 | 四维风险；`is_stale=true` 或未精排时为 `null` |
 | evidence | object / null | 是 | 匹配证据；`is_stale=true` 或未精排时为 `null` |
-| model | string | 是 | 匹配阶段标识：B2 为 `b2`；P1 为 `qwen3.8-flash` |
-| prompt_version | string | 是 | 规则/Prompt 版本：B2 为 `b2-rule-v1`；P1 为 `v0.1` |
+| model | string | 是 | 匹配阶段标识：B2 为 `b2`；P1 为 `qwen3.8-flash`；启用可选 S-16 reranker 时追加 `+s16-hybrid` |
+| prompt_version | string | 是 | 规则/Prompt 版本：B2 为 `b2-rule-v1`；P1 为 `v0.1`；启用可选 S-16 reranker 时追加 `+s16-hybrid-v1` |
 | dataset_version | string | 是 | 数据版本 |
 | taxonomy_version | string | 是 | 标签体系版本 |
 | embedding_model_version | string | 是 | 向量模型版本 |
+
+> 可选 S-16 reranker 默认关闭（worker `RERANKER_ENABLED=false`）。启用后 `total_score` 为 S-16 hybrid reranker 分数，仍写入同一 `match_score` 行；两端读取同一分数，`model`/`prompt_version` 带上述后缀。模型/数据缺失时自动回退 B2，不影响默认行为。
 
 #### `risk` 结构
 
@@ -888,7 +890,7 @@ run_match_for_demand.delay(demand_id, run_id)
 
 其中 `run_id` 由 S-11 发布 API 生成并传入，任务内部创建/更新 `pipeline_run` 记录，结果写入 `match_score`。API 返回业务 `run_id` 供前端轮询，而不是 Celery task id；发布后应在数据库事务提交后再入队。S-10 任务内通过 `match_id` 查重和 `ON CONFLICT DO NOTHING` 防止重复插入。
 
-**匹配值及版本（v0.1.2）：** `total_score`、`tag_score`、`semantic_score` 均为 0–100；B2 阶段 `total_score=semantic_score`、`tag_score=100`；`llm_score=null`；B2 时 `model='b2'`、`prompt_version='b2-rule-v1'`、`risk=null`、`evidence=null`；P1 成功后填充 `risk`、`evidence`，并记录 `model='qwen3.8-flash'`、`prompt_version='v0.1'`。实际结果的 `dataset_version='v0.1.2'`、`taxonomy_version='v0.1'`、`embedding_model_version='qwen3.7-text-embedding-flash-1024-v1'`。风险四维、证据字段和 1–5 风险刻度遵循 §6.4。
+**匹配值及版本（v0.1.2）：** `total_score`、`tag_score`、`semantic_score` 均为 0–100；B2 阶段 `total_score=semantic_score`、`tag_score=100`；`llm_score=null`；B2 时 `model='b2'`、`prompt_version='b2-rule-v1'`、`risk=null`、`evidence=null`；P1 成功后填充 `risk`、`evidence`，并记录 `model='qwen3.8-flash'`、`prompt_version='v0.1'`。启用可选 S-16 reranker 时，`total_score` 改为 reranker 分数，`model`/`prompt_version` 追加 `+s16-hybrid`/`+s16-hybrid-v1`；默认关闭时上述 B2/P1 口径不变。实际结果的 `dataset_version='v0.1.2'`、`taxonomy_version='v0.1'`、`embedding_model_version='qwen3.7-text-embedding-flash-1024-v1'`。风险四维、证据字段和 1–5 风险刻度遵循 §6.4。
 
 **空值与审核状态规则：** `trl=null` 保留，不改为 0；缺失应用场景不补造；`needs_review` 原样保留，不视作审核通过；B2 回退时 `risk/evidence=null`，不得伪造精排风险或证据。前端显示：TRL「待评估」、场景「待确认/未知」、审核「待审核/待复核」、未精排风险「待精排/评估」、无证据「暂无精排证据」。如 `is_stale=true`，按 §6.4 的原约定显示「待重算」，不能误标为普通未精排。
 

@@ -4,6 +4,13 @@
 psycopg[binary]>=3.2,<4
 numpy>=1.26,<3
 rank-bm25>=0.2.2,<1
+
+# S-16 optional reranker runtime (worker; shared API/worker image)
+scikit-learn>=1.5,<2
+lightgbm>=4.5,<5
+pandas>=2.2,<3
+joblib>=1.4,<2
+
 pytest>=8,<10
 pytest-cov>=7,<8
 ruff>=0.6,<1

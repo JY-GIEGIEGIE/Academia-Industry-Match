@@ -82,5 +82,14 @@
   },
   "git_commit": "b42fd04 (base, PR #39 merge)",
   "notes": "50-pair test is small (38 pos / 12 neg); final weights selected on 360 query-pair AUC + 18-query nDCG. 50-pair test was used for development diagnostics, so it is not a strict blind test. No v0.1.2 data was modified. S-16 scripts/report are added in the feat/s16-reranker PR.",
-  "code_branch": "feat/s16-reranker"
+  "code_branch": "feat/s16-reranker",
+  "api_integration": {
+    "module": "backend/services/reranker.py",
+    "enabled_env": "RERANKER_ENABLED",
+    "default": false,
+    "model_path_env": "RERANKER_MODEL_PATH",
+    "version": "s16-hybrid-v1",
+    "status_field": "pipeline_run.config.reranker",
+    "docs": "backend/README.md#54-可选-s-16-hybrid-reranker"
+  }
 }

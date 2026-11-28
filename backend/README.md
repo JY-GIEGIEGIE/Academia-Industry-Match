@@ -407,6 +407,42 @@ POST /api/v1/pipeline-runs/{run_id}/retry
 
 系统通过持久化 `match_dispatch` 记录维护任务投递状态，降低消息代理暂时不可用时任务丢失的风险。
 
+### 5.4 可选 S-16 hybrid reranker
+
+S-16 弱监督 reranker 已作为 **worker 侧可选能力**接入，默认关闭；API 路由和默认 B2/P1 行为不变。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `RERANKER_ENABLED` | `false` | 设为 `true` 时启用 |
+| `RERANKER_MODEL_PATH` | `data/interim/s16_final_model.joblib`（Compose 内为 `/app/data/interim/s16_final_model.joblib`） | 10-seed hybrid 模型 |
+| `AIM_DATA_DIR` | 仓库 `data/`；Compose worker 为 `/app/data` | v0.1.2 processed/eval 数据 |
+
+开启后：
+
+1. 只对本次任务新增的 B2 候选重排，不重复改写已有 `match_score`。
+2. 重排分数写入 `total_score`（0–100），随后仍会执行 P1；P1 成功后 `model` / `prompt_version` 追加 `+s16-hybrid` / `+s16-hybrid-v1`。
+3. 两端查询同一 `match_score`，`match_id`、`total_score` 和详情保持一致。
+4. 模型、依赖或 v0.1.2 特征缺失时，记录日志并回退原始 B2；匹配任务不会因可选 reranker 失败。
+5. `pipeline_run.config.reranker` 记录 `disabled` / `s16-hybrid` / `fallback` / `unsupported-version`。
+
+模型文件不入库，需先在本地生成：
+
+```bash
+export AIM_DATA_DIR=<repo>/data
+python scripts/training/final_reranker.py \
+  --labels data/interim/s16_weak_1392.jsonl \
+  --weights 0.65,0.15,0.20 --seeds 10
+# 输出 data/interim/s16_final_model.joblib
+```
+
+启用示例：
+
+```bash
+RERANKER_ENABLED=true docker compose up -d --build worker
+```
+
+S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs 0.8620（95% CI 0.0081–0.0711）；18 query nDCG 0.8465 vs 0.8076。50 对样本较小，单独不显著；详见 `docs/09-项目管理/训练实验_弱监督reranker_2026-11-29.md`。
+
 ## 6. 合作意向管理
 
 | 方法 | 路径 | 功能 |
