@@ -543,16 +543,16 @@ Windows PowerShell 覆盖率命令：
 .\.venv\Scripts\python.exe -m pytest -q tests --cov=backend --cov-branch --cov-report=term-missing
 ```
 
-以下为 **2026-11-28 本地已执行记录**；后续 Stage 2 测试修订及 CI 修改应以实际重跑结果更新：
+以下为 **2026-11-29 在 PR #39 最新代码提交 `defb268` 上重跑的结果**：
 
 | 指标 | 结果 |
 |---|---:|
 | 自动化测试 | 305 passed |
 | 失败 | 0 |
-| 后端总体覆盖率 | 78% |
-| Publishing API 覆盖率 | 97% |
+| 后端总体覆盖率 | 80% |
+| Publishing API 覆盖率 | 98% |
 | Match dispatch 覆盖率 | 95% |
-| Pipeline status/retry 覆盖率 | 93% |
+| Pipeline status/retry 覆盖率 | 94% |
 
 上述自动化测试包含其他工作流的既有测试，S-11 新增测试主要验证 API 契约、认证、成果与需求查询、发布事务、匹配查询、合作意向及任务投递和恢复逻辑。
 
@@ -584,6 +584,8 @@ macOS / Linux：
 .venv/bin/python tests/smoke_test_s11.py \
   --run-id run_09555ebb6d154cc9837fdbd2e069212c
 ```
+
+示例中的 `run_09555...` 是 2026-11-28 冒烟记录中的任务 ID；数据库重置或切换开发库后可能不存在，运行前请替换为当前库中实际存在的 `run_id`。
 
 Windows PowerShell：
 
