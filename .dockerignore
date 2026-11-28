@@ -8,7 +8,10 @@
 data
 docs
 tests
-frontend
+frontend/node_modules
+frontend/dist
+frontend/coverage
+frontend/.vite
 tmp
 **/__pycache__
 *.pyc

@@ -8,7 +8,7 @@
 
 ### 真实后端联调（默认 HTTP 模式）
 
-1. 按 S-12 说明初始化并启动 PostgreSQL 开发库 `s2_mvp_20261125` 和 Redis，用 `scripts/dev/seed_demo.py` 初始化科研端与企业端演示账号。PR #37 合并后可直接 `docker compose up -d db redis api worker` 启动数据库、Redis、API 和 worker；详见 [S-12 开发库与部署说明](../docs/09-项目管理/开发库与部署说明_2026-11-25.md)。
+1. 按 S-12 说明初始化并启动 PostgreSQL 开发库 `s2_mvp_20261125` 和 Redis，用 `scripts/dev/seed_demo.py` 初始化科研端与企业端演示账号。`docker compose up -d` 会启动数据库、Redis、API、worker 与 web（Nginx 静态托管 + `/api` 反代），详见 [S-12 开发库与部署说明](../docs/09-项目管理/开发库与部署说明_2026-11-25.md)。
 2. 如不用 Compose，单独启动 S-11 FastAPI 监听 `http://127.0.0.1:8000`，并启动处理匹配任务的 Celery worker；API 与 worker 使用同一 S-12 开发库和 Redis。
 3. 启动前端，用 `research_demo` 或 `enterprise_demo` 和 S-12 初始化脚本为演示账号设置的密码登录。
 
