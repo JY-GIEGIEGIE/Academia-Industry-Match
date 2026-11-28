@@ -10,10 +10,25 @@
 # 测试文件：tests/conftest.py
 # ============================================================
 
+import os
 from unittest.mock import MagicMock
 
 import pytest
 from fastapi.testclient import TestClient
+
+# ============================================================
+# 自动化测试默认环境配置
+# ============================================================
+
+os.environ.setdefault(
+    "DATABASE_URL",
+    "postgresql://aim:ci-only@127.0.0.1:5432/s2_mvp_ci_tests",
+)
+
+os.environ.setdefault(
+    "JWT_SECRET",
+    "ci-only-secret-not-for-production",
+)
 
 from backend.auth import get_current_user
 from backend.database import get_db

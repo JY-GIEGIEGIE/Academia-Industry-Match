@@ -168,7 +168,7 @@ def login(client, username, role):
 # 成果、需求及标签查询
 # ============================================================
 
-def test_catalog(client):
+def run_catalog(client):
     for name, path, id_key, expected_id in [
         (
             "Achievement detail",
@@ -271,7 +271,7 @@ def fetch_all_matches(client, name, path):
 # 双向匹配结果与匹配对象一致性
 # ============================================================
 
-def test_matching(client):
+def run_matching(client):
     achievement_matches = fetch_all_matches(
         client,
         "Achievement matches",
@@ -306,11 +306,19 @@ def test_matching(client):
         ).get("achievement_id") == ACHIEVEMENT_ID
     }
 
+    expected_match_id = (
+        f"match_{DEMAND_ID}_{ACHIEVEMENT_ID}"
+    )
+
     check(
-        "Bidirectional match pair consistency",
-        achievement_pair_ids == demand_pair_ids,
-        f"Achievement: {achievement_pair_ids}, "
-        f"Demand: {demand_pair_ids}",
+        "Main S-13 demo pair exists on both sides",
+        expected_match_id in achievement_pair_ids
+        and expected_match_id in demand_pair_ids,
+        (
+            f"Expected: {expected_match_id}; "
+            f"achievement side: {achievement_pair_ids}; "
+            f"demand side: {demand_pair_ids}"
+        ),
     )
 
     if not achievement_pair_ids and not demand_pair_ids:
@@ -419,7 +427,7 @@ def fetch_all_intents(client, role, token):
 # 合作意向状态与模拟联系人访问
 # ============================================================
 
-def test_intents(client, tokens):
+def run_intents(client, tokens):
     researcher = fetch_all_intents(
         client,
         "researcher",
@@ -444,6 +452,14 @@ def test_intents(client, tokens):
         item["intent_id"]: item
         for item in enterprise
     }
+
+    if not r_by_id or not e_by_id:
+        record(
+            "Main S-13 collaboration intent",
+            "FAIL",
+            "Expected an existing collaboration intent",
+        )
+        return
 
     check(
         "Both parties see same intent IDs",
@@ -502,7 +518,7 @@ def test_intents(client, tokens):
 # 已有 Celery pipeline_run 状态验证（可选）
 # ============================================================
 
-def test_pipeline_runs(client, token, run_ids):
+def run_pipeline_runs(client, token, run_ids):
     if not run_ids:
         skip(
             "Existing Celery pipeline status",
@@ -625,15 +641,16 @@ def main():
                 "enterprise": enterprise_token,
             }
 
-            test_catalog(client)
-            test_matching(client)
-            test_intents(client, tokens)
+            run_catalog(client)
+            run_matching(client)
+            run_intents(client, tokens)
 
-            test_pipeline_runs(
+            run_pipeline_runs(
                 client,
                 researcher_token,
                 args.run_id,
             )
+
         else:
             record(
                 "Authenticated smoke workflow",

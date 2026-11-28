@@ -48,6 +48,25 @@ def test_publish_record_commits_transaction(
 
     assert run_id.startswith("run_")
     assert db.execute.call_count == 2
+    update_call = db.execute.call_args_list[0]
+
+    update_sql = str(update_call.args[0])
+    update_params = update_call.args[1]
+
+    assert "UPDATE" in update_sql
+    assert "publisher_user_id = :user_id" in update_sql
+    assert "published_at = now()" in update_sql
+    assert "publisher_user_id IS NULL" in update_sql
+
+    assert update_params["user_id"] == user["user_id"]
+    assert update_params["record_id"] == record_id
+
+    if kind == "achievement":
+        assert "UPDATE achievement" in update_sql
+        assert "clean_status = 'published'" in update_sql
+    else:
+        assert "UPDATE demand" in update_sql
+        assert "status = 'active'" in update_sql
     db.commit.assert_called_once()
 
     sql = str(db.execute.call_args_list[1].args[0])
@@ -89,7 +108,12 @@ def test_duplicate_publication_returns_409(kind):
         )
 
     assert exc.value.status_code == 409
-    db.rollback.assert_called()
+    assert exc.value.detail == "Record already published"
+
+    db.commit.assert_not_called()
+
+    sql = str(db.execute.call_args_list[0].args[0])
+    assert "publisher_user_id IS NULL" in sql
 
 
 def test_updates_not_allowed():

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """embed.py 与 evaluate.py 的离线单元测试（mock 客户端，不联网、不花 token）。
 
-CI 运行：python -m unittest discover -s tests -t . -v
+CI 运行：python -m pytest -q tests
 """
 
 from __future__ import annotations

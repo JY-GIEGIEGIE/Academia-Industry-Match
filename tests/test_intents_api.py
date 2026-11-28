@@ -85,20 +85,28 @@ def test_nonparticipant_cannot_create(client, login_as):
     assert response.status_code == 403
 
 
-def test_both_sides_must_be_published(researcher):
+def test_both_sides_must_be_published(researcher, db):
     p = pair()
     p["enterprise_id"] = None
+
+    db.execute.return_value.scalar_one_or_none.return_value = None
 
     with patch(
         "backend.routers.intents.get_pair",
         return_value=p,
     ):
         response = researcher.post(
-            "/api/v1/intents", json=body()
+            "/api/v1/intents",
+            json=body(),
         )
 
     assert response.status_code == 409
+    assert (
+        response.json()["message"]
+        == "Both records must be published"
+    )
 
+    db.execute.assert_not_called()
 
 def test_duplicate_intent_returns_409(researcher, db):
     db.execute.return_value.scalar_one_or_none.return_value = (
@@ -142,6 +150,21 @@ def test_create_success(researcher, db):
     assert response.json()["data"]["contact_revealed"] is False
 
     db.commit.assert_called_once()
+
+    insert_call = next(
+        call
+        for call in db.execute.call_args_list
+        if "INSERT INTO intent" in str(call.args[0])
+    )
+
+    insert_sql = str(insert_call.args[0])
+    insert_params = insert_call.args[1]
+
+    assert "'expressed'" in insert_sql
+    assert "false" in insert_sql.lower()
+    assert insert_params["initiator_user_id"] == RESEARCHER["user_id"]
+    assert insert_params["achievement_id"] == "ach_001"
+    assert insert_params["demand_id"] == "dem_001"
 
 
 def test_initiator_cannot_confirm(researcher):

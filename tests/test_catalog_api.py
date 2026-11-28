@@ -226,6 +226,8 @@ def test_achievement_mine_filter(researcher, db):
     assert response.status_code == 200
     params = db.execute.call_args_list[0].args[1]
     assert params["user_id"] == "user_research_demo"
+    sql = str(db.execute.call_args_list[0].args[0])
+    assert "a.publisher_user_id = :user_id" in sql
 
 
 def test_demand_mine_filter(enterprise, db):
@@ -246,6 +248,8 @@ def test_demand_mine_filter(enterprise, db):
     assert response.status_code == 200
     params = db.execute.call_args_list[0].args[1]
     assert params["user_id"] == "user_enterprise_demo"
+    sql = str(db.execute.call_args_list[0].args[0])
+    assert "d.publisher_user_id = :user_id" in sql
 
 
 def test_taxonomy_contains_all_11_dimensions(client):

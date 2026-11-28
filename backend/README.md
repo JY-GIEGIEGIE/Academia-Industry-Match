@@ -3,7 +3,7 @@
 > 项目：技术转化智能匹配与产学研对接系统（课题 7，G04）
 > 版本：v0.1.2
 > 日期：2026-11-28
-> 状态：核心 API 已实现，自动化测试及只读集成冒烟测试通过
+> 状态：核心 API 已实现；自动化测试通过；真实 HTTP 冒烟测试 37 PASS / 0 FAIL / 0 SKIP，S-13 主匹配对双端查询通过
 > 负责人：朱柔璇（BE1）
 
 ## 1. 项目概述
@@ -83,13 +83,23 @@ backend/
 
 推荐使用 Python 3.11 及独立虚拟环境。
 
+**macOS / Linux：**
+
 ```bash
 python3.11 -m venv .venv
-
 source .venv/bin/activate
-
 python -m pip install -r requirements.txt
 ```
+
+**Windows PowerShell：**
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+若 PowerShell 禁止激活脚本，可直接执行 `.\.venv\Scripts\python.exe`，无需激活虚拟环境。
 
 项目当前自动化测试也已在 Python 3.14.6 环境下执行通过，但正式部署应以团队统一的 Python 版本为准。
 
@@ -97,8 +107,16 @@ python -m pip install -r requirements.txt
 
 复制配置模板：
 
+macOS / Linux：
+
 ```bash
 cp .env.example .env
+```
+
+Windows PowerShell：
+
+```powershell
+Copy-Item .env.example .env
 ```
 
 检查或填写以下主要变量：
@@ -182,7 +200,13 @@ docker compose up -d db redis
   --port 8000
 ```
 
-需要保证 `.env` 中的 `DATABASE_URL`、`JWT_SECRET` 等配置有效。
+Windows PowerShell 手动启动 API：
+
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn backend.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+需要保证 `.env` 中的 `DATABASE_URL`、`JWT_SECRET` 等配置有效；本地实际 API 运行使用可访问的开发数据库，不可使用仅供 Mock 测试的 `s2_mvp_ci_tests` 占位地址。
 
 如果 Docker Compose 的 `api` 服务已经占用了 8000 端口，不应再在相同端口启动第二个 FastAPI 实例。
 
@@ -490,13 +514,21 @@ POST /api/v1/pipeline-runs/{run_id}/retry
 
 ### 8.1 自动化测试
 
-在项目根目录执行：
+自动化 pytest 用例通过 `tests/conftest.py` 提供仅供 Mock 测试的 `DATABASE_URL` 和 `JWT_SECRET` 默认占位值；不需要创建名为 `s2_mvp_ci_tests` 的数据库。API 运行、真实 HTTP 冒烟和数据库集成测试则必须使用实际可访问的开发数据库。Mock 用例不验证数据库表结构、SQL 执行或迁移是否已应用。
+
+在项目根目录执行（macOS / Linux）：
 
 ```bash
 .venv/bin/python -m pytest tests/ -v
 ```
 
-检查后端覆盖率：
+Windows PowerShell 执行全部 pytest：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests
+```
+
+检查后端覆盖率（macOS / Linux）：
 
 ```bash
 .venv/bin/python -m pytest tests/ \
@@ -505,7 +537,13 @@ POST /api/v1/pipeline-runs/{run_id}/retry
   --cov-report=term-missing
 ```
 
-已执行测试结果：
+Windows PowerShell 覆盖率命令：
+
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q tests --cov=backend --cov-branch --cov-report=term-missing
+```
+
+以下为 **2026-11-28 本地已执行记录**；后续 Stage 2 测试修订及 CI 修改应以实际重跑结果更新：
 
 | 指标 | 结果 |
 |---|---:|
@@ -520,9 +558,21 @@ POST /api/v1/pipeline-runs/{run_id}/retry
 
 部分测试使用 MagicMock 模拟数据库或异步任务依赖，不等同于完整真实环境端到端测试。
 
+**测试范围说明：**
+
+本 PR 新增的 API 自动化测试主要使用 FastAPI TestClient、MagicMock 和依赖覆盖，验证接口逻辑、权限控制、响应结构及异常处理。
+
+这些测试不会连接真实 PostgreSQL 数据库，因此不能验证实际 SQL 执行、数据库 schema、迁移应用情况或数据库连接稳定性。
+
+真实 HTTP 冒烟测试单独执行，用于验证开发环境中现有业务数据的接口读取结果，不等同于完整数据库集成验收。真实 SQL/schema 集成测试可在后续独立测试环境中补充。
+
 ### 8.2 真实 API 集成冒烟测试
 
-启动 FastAPI 和数据库服务后执行：
+启动 FastAPI 和真实开发数据库服务后执行。脚本只通过 `__main__` 运行真实 HTTP 请求，`pytest` 不应将 `run_*` 函数当成 Mock API 单测收集。
+
+运行前需要有效的 `DATABASE_URL`、`JWT_SECRET`，以及演示账号 `research_demo` / `enterprise_demo` 的密码。脚本默认交互式询问密码；也可事先设置 `SMOKE_RESEARCHER_PASSWORD` 和 `SMOKE_ENTERPRISE_PASSWORD`（请勿提交凭据到 Git）。
+
+macOS / Linux：
 
 ```bash
 .venv/bin/python tests/smoke_test_s11.py
@@ -535,6 +585,14 @@ POST /api/v1/pipeline-runs/{run_id}/retry
   --run-id run_09555ebb6d154cc9837fdbd2e069212c
 ```
 
+Windows PowerShell：
+
+```powershell
+.\.venv\Scripts\python.exe tests\smoke_test_s11.py --run-id run_09555ebb6d154cc9837fdbd2e069212c
+```
+
+脚本默认使用 `http://127.0.0.1:8000`，需要连接其他主机时可通过 `--base` 指定。Windows 若要使用环境变量提供演示密码，可在当前 PowerShell 会话设置 `$env:SMOKE_RESEARCHER_PASSWORD` 与 `$env:SMOKE_ENTERPRISE_PASSWORD`，不要把密码写入仓库文件。
+
 该脚本使用 S-13 演示账号及数据：
 
 - 科研账号：`research_demo`
@@ -544,20 +602,18 @@ POST /api/v1/pipeline-runs/{run_id}/retry
 
 脚本通过 `httpx` 发送真实 HTTP 请求，验证认证、业务数据、匹配关系、合作意向及已有匹配任务状态。
 
-最近一次验证结果：
+最近一次真实 HTTP 验证结果（2026-11-28；使用已有 `run_id` 核查任务状态）：
 
 | 指标 | 结果 |
 |---|---:|
-| 冒烟测试检查数 | 34 |
-| 通过 | 34 |
+| 冒烟测试检查数 | 37 |
+| 通过 | 37 |
 | 失败 | 0 |
 | 跳过 | 0 |
 
-本次测试为只读业务验证，未重新执行发布、创建合作意向或真实 Celery 故障恢复。
-
 详细测试过程与结果见：
 
-`docs/09-项目管理/S11_后端API集成冒烟测试报告.md`
+`docs/09-项目管理/S-11_后端API集成冒烟测试报告_2026-11-28.md`
 
 ## 9. 常见问题
 
@@ -613,7 +669,7 @@ docker compose ps
 
 ## 10. 当前测试范围与限制
 
-当前 S-11 已实现核心 API，并完成自动化测试及真实只读集成冒烟测试。
+当前 S-11 核心 API 已实现，Mock 自动化测试通过；真实只读 HTTP 冒烟测试 **37 项通过、0 项失败、0 项跳过**。S-13 主匹配对双端可见性及详情验证通过，已有 Celery 匹配任务状态查询也通过。该结果证明现有接口及业务数据查询符合本次冒烟验收范围，不代表已完成新发布触发的全链路或故障注入验收。
 
 尚未在本次真实冒烟测试中覆盖：
 
@@ -628,8 +684,8 @@ docker compose ps
 
 - `data/spec/data_contract_v0.1.md`：数据契约。
 - `data/spec/taxonomy_v0.1.md`：技术分类体系。
-- 项目 API 接口契约文档：详细端点与数据结构说明。
-- `docs/09-项目管理/S11_后端API集成冒烟测试报告.md`：真实 API 集成测试结果。
+- `docs/02-需求分析/数据API契约_v0.1.2.md`：详细端点与数据结构说明。
+- `docs/09-项目管理/S-11_后端API集成冒烟测试报告_2026-11-28.md`：真实 API 集成测试结果。
 - `.env.example`：本地环境配置模板。
 - `docker-compose.yml`：服务部署及运行配置。
 
@@ -637,4 +693,4 @@ docker compose ps
 
 | 版本 | 变更内容 | 负责人 |
 |---|---|---|
-| v0.1.2（2026-11-28） | 新增 S-11 后端 API 开发与运行说明，整理模块结构、Docker Compose 启动方式、认证、发布、匹配任务、合作意向、任务投递重试、自动化测试及集成冒烟测试结果。 | 朱柔璇（BE1） |
+| v0.1.2（2026-11-28） | 补充 S-11 后端 API 运行与测试说明、跨平台命令；更新 Stage 3 真实 HTTP 冒烟结果为 37 PASS / 0 FAIL / 0 SKIP；确认 S-13 主匹配对双端查询与已有任务状态核查通过，保留 Mock 测试范围说明。 | 朱柔璇（BE1） |

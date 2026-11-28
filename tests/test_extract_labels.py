@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """extract_labels.py 的离线单元测试（mock chat_json，不联网、不花 token）。
 
-CI 运行：python -m unittest discover -s tests -t . -v
+CI 运行：python -m pytest -q tests
 """
 
 from __future__ import annotations

@@ -35,14 +35,25 @@ def dispatch_row(
         "claimed_at": claimed_at,
     }
 
+# 用于区分未传入 owner 与显式传入 None
+_DEFAULT_OWNER = object()
 
-def configure_db(db, row, owner=None, run_status=None):
+def configure_db(db, row, owner=_DEFAULT_OWNER, run_status=None):
     """
     The endpoint executes:
     1. SELECT match_dispatch
     2. SELECT publication owner
     3. SELECT pipeline_run
     """
+
+    # 仅在未传入 owner 时使用默认发布者
+    if owner is _DEFAULT_OWNER:
+        owner = (
+            row["publisher_user_id"]
+            if row is not None
+            else None
+        )
+
     dispatch = MagicMock()
     dispatch.mappings.return_value.first.return_value = row
 
@@ -57,7 +68,6 @@ def configure_db(db, row, owner=None, run_status=None):
         publication,
         pipeline,
     ]
-
 
 def test_unknown_dispatch_returns_404(researcher, db):
     configure_db(db, None)
@@ -82,6 +92,10 @@ def test_other_user_returns_403(client, login_as, db):
     )
 
     assert response.status_code == 403
+    assert (
+        response.json()["message"]
+        == "Only the original publisher can retry matching"
+    )
 
 
 def test_wrong_role_returns_403(client, login_as, db):
@@ -100,6 +114,10 @@ def test_wrong_role_returns_403(client, login_as, db):
     )
 
     assert response.status_code == 403
+    assert (
+        response.json()["message"]
+        == "Invalid user role for matching retry"
+    )
 
 
 def test_publication_owner_mismatch(enterprise, db):
