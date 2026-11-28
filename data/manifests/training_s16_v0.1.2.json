@@ -80,7 +80,7 @@
     "model": "data/interim/s16_final_model.joblib (not committed)",
     "report": "docs/09-项目管理/训练实验_弱监督reranker_2026-11-29.md"
   },
-  "git_commit": "3112ccd (base)",
+  "git_commit": "b42fd04 (base, PR #39 merge)",
   "notes": "50-pair test is small (38 pos / 12 neg); final weights selected on 360 query-pair AUC + 18-query nDCG. 50-pair test was used for development diagnostics, so it is not a strict blind test. No v0.1.2 data was modified. S-16 scripts/report are added in the feat/s16-reranker PR.",
   "code_branch": "feat/s16-reranker"
 }
