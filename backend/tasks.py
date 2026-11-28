@@ -12,9 +12,10 @@ model/prompt_version 写 b2 / b2-rule-v1，P1 成功后覆盖为真实精排模�
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -25,13 +26,15 @@ for _p in (str(_ROOT), str(_DATA_SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from backend.worker import celery_app  # noqa: E402
-from config import PROCESSED_DIR  # noqa: E402
-from scripts.match import b2_matcher, p1_rerank  # noqa: E402
-from scripts.common.llm_client import DashScopeClient  # noqa: E402
+from backend.services.reranker import rerank_matches, reranker_enabled
+from backend.worker import celery_app
+from config import PROCESSED_DIR
+from scripts.common.llm_client import DashScopeClient
+from scripts.match import b2_matcher, p1_rerank
 
 DATASET_VERSION = "v0.1.2"
 P1_TOP_K = int(os.getenv("P1_TOP_K", "10"))
+logger = logging.getLogger(__name__)
 
 
 class MatchObjectNotFound(LookupError):
@@ -39,7 +42,7 @@ class MatchObjectNotFound(LookupError):
 
 
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    return datetime.now(UTC)
 
 
 def _dsn() -> str:
@@ -132,9 +135,10 @@ def _insert_match(conn, m: dict) -> None:
                 (match_id, achievement_id, demand_id, total_score, tag_score,
                  semantic_score, llm_score, reason, risk, evidence, model,
                  prompt_version, dataset_version, taxonomy_version,
-                 embedding_model_version, is_stale, created_at)
+                 embedding_model_version, is_stale, created_at,
+                 reranker_score, reranker_model, reranker_version)
             VALUES
-                (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s)
+                (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (match_id) DO NOTHING
             """,
             (
@@ -145,6 +149,8 @@ def _insert_match(conn, m: dict) -> None:
                 m.get("model"), m.get("prompt_version"), m.get("dataset_version"),
                 m.get("taxonomy_version"), m.get("embedding_model_version"),
                 m.get("is_stale", False), m.get("created_at", _now()),
+                m.get("reranker_score"), m.get("reranker_model"),
+                m.get("reranker_version"),
             ),
         )
 
@@ -245,6 +251,16 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
             existing = _existing_match_ids(conn, match_ids)
         new_matches = [m for m in matches if m["match_id"] not in existing]
 
+        # 可选的 S-16 hybrid reranker：只对本次新增候选重排，失败回退 B2。
+        reranker_status = "disabled"
+        if reranker_enabled():
+            new_matches, reranker_status = rerank_matches(new_matches, version)
+            logger.info(
+                "S-16 reranker status for run_id=%s: %s",
+                run_id,
+                reranker_status,
+            )
+
         # 先查已有 match_id，再只对新增候选做 P1，避免重复 LLM 调用。
         p1_failed = _p1_rerank(new_matches, version)
 
@@ -261,7 +277,12 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
             input_count=len(matches),
             output_count=inserted,
             finished_at=_now(),
-            config={"object_type": object_type, "object_id": object_id, "version": version},
+            config={
+                "object_type": object_type,
+                "object_id": object_id,
+                "version": version,
+                "reranker": reranker_status,
+            },
         )
         return {
             "run_id": run_id,

@@ -560,14 +560,15 @@ API 补充枚举的 label（taxonomy 未单列的 4 组）：
 |---|---|---|---|
 | page | integer | 1 | 当前页码 |
 | page_size | integer | 20 | 每页记录数，最大 100 |
-| min_score | number | 0 | 最低匹配总分（`total_score`），范围 0–100 |
+| min_score | number | 0 | 最低匹配分数，按 `ranking` 选择的分数过滤，范围 0–100 |
 | is_stale | boolean | false | 按匹配结果失效状态筛选；false 仅返回有效结果，true 仅返回失效结果 |
+| ranking | string | default | `default` 按 B2/P1 `total_score` 排序；`reranker` 按 `reranker_score` 排序，且只返回已回填 reranker 分数的记录 |
 
 **请求示例：**
 
-`GET /api/v1/demands/{demand_id}/matches?page=1&page_size=20&min_score=70&is_stale=false`
+`GET /api/v1/demands/{demand_id}/matches?page=1&page_size=20&min_score=70&is_stale=false&ranking=reranker`
 
-匹配结果列表统一采用第 2.3 节定义的分页响应格式，返回 `items` 和 `pagination`。默认按 `total_score` 降序排列。
+匹配结果列表统一采用第 2.3 节定义的分页响应格式，返回 `items` 和 `pagination`。`ranking=default` 按 `total_score` 降序；`ranking=reranker` 按 `reranker_score` 降序，且 `min_score` 作用于所选分数。
 
 以上查询参数及排序规则为建议方案，需评审确认。
 
@@ -582,6 +583,9 @@ API 补充枚举的 label（taxonomy 未单列的 4 组）：
 | tag_score | number | 是 | 标签分数，0–100 |
 | semantic_score | number | 是 | 语义分数，0–100 |
 | llm_score | number / null | 否 | LLM 精排分数 |
+| reranker_score | number / null | 否 | S-16 可选 reranker 分数，0–100；未启用/未回填为 `null` |
+| ranking_score | number | 是 | 本次 `ranking` 选择的排序分数：`default` 为 `total_score`，`reranker` 为 `reranker_score` |
+| ranking | string | 是 | `default` / `reranker` |
 | reason | string | 是 | 推荐理由 |
 | achievement_summary | object | 是 | 成果摘要，结构见 §3.3；不含作者/机构 |
 | demand_summary | object | 是 | 需求摘要，结构见 §4.3；含 `enterprise` 对象 |
@@ -604,9 +608,13 @@ API 补充枚举的 label（taxonomy 未单列的 4 组）：
 | evidence | object / null | 是 | 匹配证据；`is_stale=true` 或未精排时为 `null` |
 | model | string | 是 | 匹配阶段标识：B2 为 `b2`；P1 为 `qwen3.8-flash` |
 | prompt_version | string | 是 | 规则/Prompt 版本：B2 为 `b2-rule-v1`；P1 为 `v0.1` |
+| reranker_model | string / null | 否 | S-16 reranker 标识；未启用/未回填为 `null` |
+| reranker_version | string / null | 否 | S-16 reranker 版本；未启用/未回填为 `null` |
 | dataset_version | string | 是 | 数据版本 |
 | taxonomy_version | string | 是 | 标签体系版本 |
 | embedding_model_version | string | 是 | 向量模型版本 |
+
+> S-16 reranker 采用双分数落库：`total_score` 始终是 B2/P1 分数，`reranker_score` 是可选重排分数；API 用 `ranking` 选择读取排序，不改变另一分数。`ranking=reranker` 时列表只返回 `reranker_score` 非空的记录；详情若该记录没有 reranker 分数，返回 HTTP 409。默认关闭/未回填时 `ranking=default` 行为不变。
 
 #### `risk` 结构
 
@@ -888,7 +896,7 @@ run_match_for_demand.delay(demand_id, run_id)
 
 其中 `run_id` 由 S-11 发布 API 生成并传入，任务内部创建/更新 `pipeline_run` 记录，结果写入 `match_score`。API 返回业务 `run_id` 供前端轮询，而不是 Celery task id；发布后应在数据库事务提交后再入队。S-10 任务内通过 `match_id` 查重和 `ON CONFLICT DO NOTHING` 防止重复插入。
 
-**匹配值及版本（v0.1.2）：** `total_score`、`tag_score`、`semantic_score` 均为 0–100；B2 阶段 `total_score=semantic_score`、`tag_score=100`；`llm_score=null`；B2 时 `model='b2'`、`prompt_version='b2-rule-v1'`、`risk=null`、`evidence=null`；P1 成功后填充 `risk`、`evidence`，并记录 `model='qwen3.8-flash'`、`prompt_version='v0.1'`。实际结果的 `dataset_version='v0.1.2'`、`taxonomy_version='v0.1'`、`embedding_model_version='qwen3.7-text-embedding-flash-1024-v1'`。风险四维、证据字段和 1–5 风险刻度遵循 §6.4。
+**匹配值及版本（v0.1.2）：** `total_score`、`tag_score`、`semantic_score` 均为 0–100；B2 阶段 `total_score=semantic_score`、`tag_score=100`；`llm_score=null`；B2 时 `model='b2'`、`prompt_version='b2-rule-v1'`、`risk=null`、`evidence=null`；P1 成功后填充 `risk`、`evidence`，并记录 `model='qwen3.8-flash'`、`prompt_version='v0.1'`。启用可选 S-16 reranker 时，`reranker_score` 另存于同一行，`total_score`、`model`、`prompt_version` 仍为 B2/P1 口径；API 通过 `ranking` 选择读取排序。默认关闭/未回填时上述 B2/P1 口径不变。实际结果的 `dataset_version='v0.1.2'`、`taxonomy_version='v0.1'`、`embedding_model_version='qwen3.7-text-embedding-flash-1024-v1'`。风险四维、证据字段和 1–5 风险刻度遵循 §6.4。
 
 **空值与审核状态规则：** `trl=null` 保留，不改为 0；缺失应用场景不补造；`needs_review` 原样保留，不视作审核通过；B2 回退时 `risk/evidence=null`，不得伪造精排风险或证据。前端显示：TRL「待评估」、场景「待确认/未知」、审核「待审核/待复核」、未精排风险「待精排/评估」、无证据「暂无精排证据」。如 `is_stale=true`，按 §6.4 的原约定显示「待重算」，不能误标为普通未精排。
 
@@ -993,5 +1001,6 @@ OpenAlex 元数据可以用于项目，但科研摘要可能受出版商版权�
 |---|---|---|
 | v0.1 | 初版：成果、需求、标签、匹配结果 API 字段契约及通用接口规范 | 朱柔璇 |
 | v0.1（2026-11-21） | 评审补全：定义 risk/evidence 子结构、taxonomy 完整响应、列表聚合字段 | 朱柔璇（原稿）、贾越（评审补全） |
+| v0.1.2（2026-11-29） | 新增 S-16 可选 reranker 双分数落库与 `ranking=default|reranker` 读时选择；新增 `reranker_score`/`reranker_model`/`reranker_version`、`ranking_score`/`ranking` 字段；`ranking=reranker` 按 reranker_score 排序并过滤空值，详情缺失返回 409；默认行为不变 | 贾越（PM，S-16） |
 | v0.1.2（2026-11-26） | 保留原章节及已审核字段；按 S-12/S-10/S-14 交接补充认证、发布、Celery 状态、合作意向及空值规则；纳入 FE 追加的发布者信息和意向筛选/标题字段；按最终 S-10 包修正 B2 `model=b2`、`prompt_version=b2-rule-v1`，P1 `model=qwen3.8-flash`、`prompt_version=v0.1`；简化任务状态响应、移除未定义的列表综合风险分并标注拒绝意向接口为可选 | 朱柔璇（BE1） |
 | v0.1.2（2026-11-28） | 补充标签响应示例的所属对象 ID；明确意向 `match_id` 可空、拒绝接口已实现；将确认后联系人响应统一为科研方与企业方双联系人结构，使用 `is_simulated=true`，移除顶层通用 `email` / `phone` / `is_mock`，同步更新隐私表述；补充 `POST /pipeline-runs/{run_id}/retry` 的投递失败重试契约。 | 朱柔璇（BE1） |

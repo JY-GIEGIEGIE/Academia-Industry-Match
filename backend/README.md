@@ -73,6 +73,7 @@ backend/
 - `.env.example`：环境变量配置模板。
 - `docker-compose.yml`：PostgreSQL、Redis、API 和 Celery Worker 服务。
 - `migrations/0005_match_dispatch.sql`：匹配任务投递记录表。
+- `migrations/0006_reranker_scores.sql`：S-16 双分数列与 reranker 索引。
 - `tests/`：自动化测试及集成冒烟测试。
 
 ## 3. 本地运行
@@ -406,6 +407,60 @@ POST /api/v1/pipeline-runs/{run_id}/retry
 符合条件的任务将复用原始 `run_id` 进行重新投递，成功接收时返回 HTTP 202。
 
 系统通过持久化 `match_dispatch` 记录维护任务投递状态，降低消息代理暂时不可用时任务丢失的风险。
+
+### 5.4 可选 S-16 hybrid reranker（双分数）
+
+S-16 弱监督 reranker 作为 **worker 侧可选能力**接入，默认关闭；默认 B2/P1 行为不变。采用 **双分数落库**：`total_score` 始终是 B2/P1 分数，`reranker_score` 是可选重排分数，API 用 `ranking` 读时选择。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `RERANKER_ENABLED` | `false` | 设为 `true` 时启用 |
+| `RERANKER_MODEL_PATH` | `data/interim/s16_final_model.joblib`（Compose 内为 `/app/data/interim/s16_final_model.joblib`） | 10-seed hybrid 模型 |
+| `AIM_DATA_DIR` | 仓库 `data/`；Compose worker 为 `/app/data` | v0.1.2 processed/eval 数据 |
+
+启用流程：
+
+1. 应用迁移：`migrations/0006_reranker_scores.sql`（新增 `reranker_score` / `reranker_model` / `reranker_version`）。
+2. 生成模型：`data/interim/s16_final_model.joblib`（见下）。
+3. 回填已有行（只写 reranker 三列，不改 `total_score`）：
+
+```bash
+python scripts/training/backfill_reranker_scores.py \
+  --match-id match_dem_005_ach_openalex_W4200428349
+```
+
+行为：
+
+1. worker 对本次新增 B2 候选计算 reranker 分数，写入同一 `match_score` 行；P1 仍按 B2 分数选择 Top-K，并写 `risk`/`evidence`/`reason`。
+2. `total_score` / `model` / `prompt_version` 保持 B2/P1 口径；`reranker_score` / `reranker_model` / `reranker_version` 单独记录。
+3. API 列表/详情支持 `ranking=default|reranker`：
+   - `default`：按 `total_score` 排序，`ranking_score=total_score`。
+   - `reranker`：按 `reranker_score` 排序，列表只返回 `reranker_score` 非空记录，`min_score` 作用于 reranker 分数；详情缺失返回 409。
+4. 模型、依赖或 v0.1.2 特征缺失时回退 B2，匹配任务不失败；`pipeline_run.config.reranker` 记录 `disabled` / `s16-hybrid` / `fallback` / `unsupported-version`。
+
+模型文件不入库，需先在本地生成：
+
+```bash
+export AIM_DATA_DIR=<repo>/data
+python scripts/training/final_reranker.py \
+  --labels data/interim/s16_weak_1392.jsonl \
+  --weights 0.65,0.15,0.20 --seeds 10
+# 输出 data/interim/s16_final_model.joblib
+```
+
+启用示例：
+
+```bash
+RERANKER_ENABLED=true docker compose up -d --build worker
+```
+
+真实 HTTP 冒烟（需 API 已应用 0006 且目标行已回填）：
+
+```bash
+python tests/smoke_test_s16_reranker.py   --match-id match_dem_005_ach_openalex_W4200428349
+```
+
+S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs 0.8620（95% CI 0.0081–0.0711）；18 query nDCG 0.8465 vs 0.8076。50 对样本较小，单独不显著；详见 `docs/09-项目管理/训练实验_弱监督reranker_2026-11-29.md`。
 
 ## 6. 合作意向管理
 

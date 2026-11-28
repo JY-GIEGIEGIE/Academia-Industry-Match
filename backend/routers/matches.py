@@ -23,27 +23,31 @@
 from datetime import datetime
 from typing import Any, Literal
 
+from backend.database import get_db
+from backend.routers.achievements import (
+    FROM_SQL as ACHIEVEMENT_FROM_SQL,
+)
+from backend.routers.achievements import (
+    SELECT_SQL as ACHIEVEMENT_SELECT_SQL,
+)
+from backend.routers.achievements import (
+    AchievementSummary,
+    to_achievement,
+)
+from backend.routers.demands import (
+    FROM_SQL as DEMAND_FROM_SQL,
+)
+from backend.routers.demands import (
+    SELECT_SQL as DEMAND_SELECT_SQL,
+)
+from backend.routers.demands import (
+    DemandSummary,
+    to_demand,
+)
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
-
-from backend.database import get_db
-
-from backend.routers.achievements import (
-    AchievementSummary,
-    FROM_SQL as ACHIEVEMENT_FROM_SQL,
-    SELECT_SQL as ACHIEVEMENT_SELECT_SQL,
-    to_achievement,
-)
-
-from backend.routers.demands import (
-    DemandSummary,
-    FROM_SQL as DEMAND_FROM_SQL,
-    SELECT_SQL as DEMAND_SELECT_SQL,
-    to_demand,
-)
-
 
 router = APIRouter(
     prefix="/api/v1",
@@ -59,6 +63,9 @@ class MatchItem(BaseModel):
     tag_score: float
     semantic_score: float
     llm_score: float | None = None
+    reranker_score: float | None = None
+    ranking_score: float
+    ranking: Literal["default", "reranker"] = "default"
     reason: str
     achievement_summary: AchievementSummary
     demand_summary: DemandSummary
@@ -74,6 +81,8 @@ class MatchDetail(MatchItem):
     dataset_version: str
     taxonomy_version: str
     embedding_model_version: str
+    reranker_model: str | None = None
+    reranker_version: str | None = None
 
 
 class Pagination(BaseModel):
@@ -119,7 +128,10 @@ MATCH_FIELDS = """
     m.taxonomy_version,
     m.embedding_model_version,
     m.is_stale,
-    m.created_at
+    m.created_at,
+    m.reranker_score,
+    m.reranker_model,
+    m.reranker_version
 """
 
 
@@ -167,7 +179,12 @@ def get_demand_summaries(db: Session, ids: list[str]):
     }
 
 
-def build_matches(db: Session, rows, detail=False):
+def build_matches(
+    db: Session,
+    rows,
+    detail=False,
+    ranking: Literal["default", "reranker"] = "default",
+):
     achievements = get_achievement_summaries(
         db,
         [row["achievement_id"] for row in rows],
@@ -202,6 +219,13 @@ def build_matches(db: Session, rows, detail=False):
             achievement_id
         ]
         item["demand_summary"] = demands[demand_id]
+        item["reranker_score"] = item.get("reranker_score")
+        item["ranking"] = ranking
+        item["ranking_score"] = (
+            item["reranker_score"]
+            if ranking == "reranker"
+            else item["total_score"]
+        )
 
         if not detail:
             for key in (
@@ -212,6 +236,8 @@ def build_matches(db: Session, rows, detail=False):
                 "dataset_version",
                 "taxonomy_version",
                 "embedding_model_version",
+                "reranker_model",
+                "reranker_version",
             ):
                 item.pop(key, None)
 
@@ -230,6 +256,7 @@ def list_matches(
     page_size: int,
     min_score: float,
     is_stale: bool,
+    ranking: Literal["default", "reranker"] = "default",
 ):
     # 表名与字段名只能来自内部固定映射。
     definitions = {
@@ -254,10 +281,17 @@ def list_matches(
             detail=f"{object_type.capitalize()} not found",
         )
 
+    score_column = (
+        "m.reranker_score" if ranking == "reranker" else "m.total_score"
+    )
+    reranker_condition = (
+        "AND m.reranker_score IS NOT NULL" if ranking == "reranker" else ""
+    )
     conditions = f"""
         m.{id_column} = :object_id
-        AND m.total_score >= :min_score
+        AND {score_column} >= :min_score
         AND m.is_stale = :is_stale
+        {reranker_condition}
     """
 
     params = {
@@ -283,7 +317,7 @@ def list_matches(
             SELECT {MATCH_FIELDS}
             FROM match_score AS m
             WHERE {conditions}
-            ORDER BY m.total_score DESC, m.match_id
+            ORDER BY {score_column} DESC, m.match_id
             LIMIT :limit OFFSET :offset
         """),
         params,
@@ -293,7 +327,7 @@ def list_matches(
         "code": 0,
         "message": "success",
         "data": {
-            "items": build_matches(db, rows),
+            "items": build_matches(db, rows, ranking=ranking),
             "pagination": {
                 "page": page,
                 "page_size": page_size,
@@ -319,7 +353,8 @@ def get_demand_matches(
     page_size: int = Query(default=20, ge=1, le=100),
     min_score: float = Query(default=0, ge=0, le=100),
     is_stale: bool = False,
-    db: Session = Depends(get_db),
+    ranking: Literal["default", "reranker"] = Query(default="default"),
+    db: Session = Depends(get_db),  # noqa: B008
 ):
     return list_matches(
         db=db,
@@ -329,6 +364,7 @@ def get_demand_matches(
         page_size=page_size,
         min_score=min_score,
         is_stale=is_stale,
+        ranking=ranking,
     )
 
 
@@ -345,7 +381,8 @@ def get_achievement_matches(
     page_size: int = Query(default=20, ge=1, le=100),
     min_score: float = Query(default=0, ge=0, le=100),
     is_stale: bool = False,
-    db: Session = Depends(get_db),
+    ranking: Literal["default", "reranker"] = Query(default="default"),
+    db: Session = Depends(get_db),  # noqa: B008
 ):
     return list_matches(
         db=db,
@@ -355,6 +392,7 @@ def get_achievement_matches(
         page_size=page_size,
         min_score=min_score,
         is_stale=is_stale,
+        ranking=ranking,
     )
 
 
@@ -367,7 +405,8 @@ def get_achievement_matches(
 )
 def get_match(
     match_id: str,
-    db: Session = Depends(get_db),
+    ranking: Literal["default", "reranker"] = Query(default="default"),
+    db: Session = Depends(get_db),  # noqa: B008
 ):
     row = db.execute(
         text(f"""
@@ -384,8 +423,16 @@ def get_match(
             detail="Match not found",
         )
 
+    if ranking == "reranker" and dict(row).get("reranker_score") is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Reranker score is not available for this match",
+        )
+
     return {
         "code": 0,
         "message": "success",
-        "data": build_matches(db, [row], detail=True)[0],
+        "data": build_matches(
+            db, [row], detail=True, ranking=ranking
+        )[0],
     }
