@@ -26,3 +26,6 @@ Thumbs.db
 .vscode/
 .idea/
 
+# Gate 1 数据库快照含 password_hash，只在本地保留
+gate1_*.sql
+
