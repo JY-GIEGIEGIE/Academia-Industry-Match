@@ -24,6 +24,7 @@ import type {
   MatchSummary,
   Page,
   Perspective,
+  PipelineRetryResult,
   PipelineRun,
   PublishAchievementRequest,
   PublishDemandRequest,
@@ -58,6 +59,7 @@ interface MockPublication {
 interface MockRun {
   run: PipelineRun
   polled: boolean
+  publisherUserId?: string
 }
 
 interface MockSnapshot {
@@ -351,6 +353,7 @@ export class MockApi implements ApiClient {
     const run_id = `run_mock_${crypto.randomUUID()}`
     this.publications.set(id, { publisher_user_id: user.user_id, published_at })
     this.runs.set(run_id, {
+      publisherUserId: user.user_id,
       run: {
         run_id,
         stage: 'match',
@@ -383,7 +386,7 @@ export class MockApi implements ApiClient {
   async getPipelineRun(id: string) {
     this.currentUser()
     const task = this.runs.get(id)
-    if (!task) throw new ApiError(40401, '找不到这条匹配任务', 404)
+    if (!task?.run.started_at) throw new ApiError(40401, '找不到这条匹配任务', 404)
     if (task.polled && task.run.status === 'running') {
       task.run.status = 'success'
       task.run.finished_at = new Date().toISOString()
@@ -391,6 +394,28 @@ export class MockApi implements ApiClient {
     task.polled = true
     this.saveSession()
     return this.respond(task.run)
+  }
+
+  async retryPipelineRun(id: string) {
+    const user = this.currentUser()
+    const task = this.runs.get(id)
+    if (!task) throw new ApiError(40401, '找不到这条匹配投递记录', 404)
+    if (task.publisherUserId !== user.user_id) {
+      throw new ApiError(40301, '仅原发布者可重新投递匹配任务', 403)
+    }
+    if (task.run.started_at || task.run.status !== 'failed') {
+      throw new ApiError(40901, '匹配任务已启动或暂不可重新投递', 409)
+    }
+    task.run = {
+      run_id: id,
+      stage: 'match',
+      status: 'running',
+      started_at: new Date().toISOString(),
+      finished_at: null,
+    }
+    task.polled = false
+    this.saveSession()
+    return this.respond<PipelineRetryResult>({ run_id: id, dispatch_status: 'submitted' })
   }
 
   getMatches(
@@ -555,8 +580,16 @@ export class MockApi implements ApiClient {
         intent_id: id,
         status: 'confirmed',
         is_simulated: true,
-        researcher_contact: { name: '科研方演示联系人', email: 'researcher@example.invalid' },
-        enterprise_contact: { name: '企业方演示联系人', email: 'enterprise@example.invalid' },
+        researcher_contact: {
+          name: '科研方演示联系人',
+          email: 'researcher@example.invalid',
+          phone: '138****0000',
+        },
+        enterprise_contact: {
+          name: '企业方演示联系人',
+          email: 'enterprise@example.invalid',
+          phone: '139****0000',
+        },
       }),
     )
   }

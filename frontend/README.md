@@ -132,6 +132,6 @@ npm run lint
 npm run format:check
 ```
 
-`npm test` 覆盖 HTTP 与 Mock 适配、发布和意向流程、任务轮询、推荐路由的角色约束以及意向状态文案。真实联调对齐 S-11 v0.1.2，分页使用 `items/pagination`，企业名读取 `enterprise.display_name`，标签文字来自当前模式的 taxonomy 接口。HTTP 适配器保留任务查询的 HTTP 404，并归一化两种演示联系方式。登录状态存入 `sessionStorage`，刷新后通过 `/auth/me` 恢复。
+`npm test` 的 42 项测试覆盖 HTTP 与 Mock 适配、发布和意向流程、任务轮询、推荐路由的角色约束以及意向状态文案。真实联调对齐 S-11 v0.1.2，分页使用 `items/pagination`，企业名读取 `enterprise.display_name`，标签文字来自当前模式的 taxonomy 接口。HTTP 适配器保留任务查询的 HTTP 404，并归一化两种演示联系方式。登录状态存入 `sessionStorage`，刷新后通过 `/auth/me` 恢复。
 
 浏览器验收按上面的完整闭环步骤执行，并单独记录所用模式、配对和操作结果。

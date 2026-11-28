@@ -1,4 +1,4 @@
-import { getCurrentScope, onScopeDispose, ref } from 'vue'
+import { computed, getCurrentScope, onScopeDispose, ref } from 'vue'
 import { api, ApiError } from '../api'
 import type { PipelineRun } from '../types'
 
@@ -8,6 +8,7 @@ interface Options {
   pollInterval?: number
   timeout?: number
   fetcher?: (id: string) => Promise<PipelineRun>
+  retryer?: (id: string) => Promise<unknown>
   onFinished?: (status: FinishedStatus) => void
 }
 
@@ -15,14 +16,26 @@ export function usePipelineRun({
   pollInterval = 2000,
   timeout = 60000,
   fetcher = async (id) => (await api.getPipelineRun(id)).data,
+  retryer = (id) => api.retryPipelineRun(id),
   onFinished,
 }: Options = {}) {
   const phase = ref<Phase>('idle')
   const querying = ref(false)
   const message = ref('')
+  const retrying = ref(false)
+  const retryMessage = ref('')
+  const dispatchNotFound = ref(false)
+  const runId = ref<string>()
+  const canRetry = computed(() =>
+    Boolean(
+      runId.value &&
+      (phase.value === 'failed' ||
+        phase.value === 'paused' ||
+        (phase.value === 'unavailable' && dispatchNotFound.value)),
+    ),
+  )
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined
-  let runId: string | undefined
   let startedAt = 0
   let revision = 0
 
@@ -34,8 +47,10 @@ export function usePipelineRun({
 
   function stop() {
     revision++
-    runId = undefined
+    runId.value = undefined
     querying.value = false
+    retrying.value = false
+    retryMessage.value = ''
     clearTimers()
   }
 
@@ -48,12 +63,14 @@ export function usePipelineRun({
     try {
       const run = await fetcher(id)
       if (request !== revision) return
+      dispatchNotFound.value = false
       phase.value = run.status === 'running' && !automatic ? 'paused' : run.status
       message.value = ''
       if (run.status === 'success' || run.status === 'partial') finished = run.status
     } catch (error) {
       if (request !== revision) return
       const notFound = error instanceof ApiError && error.httpStatus === 404
+      dispatchNotFound.value = notFound
       phase.value =
         notFound && automatic && Date.now() - startedAt < 10000 ? 'queued' : 'unavailable'
       message.value = notFound
@@ -73,10 +90,11 @@ export function usePipelineRun({
 
   function start(id: string) {
     stop()
-    runId = id
+    runId.value = id
     startedAt = Date.now()
     phase.value = 'queued'
     message.value = ''
+    dispatchNotFound.value = false
     deadlineTimer = setTimeout(() => {
       revision++
       clearTimers()
@@ -87,11 +105,42 @@ export function usePipelineRun({
   }
 
   async function refresh() {
-    if (runId && ['paused', 'unavailable', 'failed'].includes(phase.value)) {
-      await query(runId, false)
+    if (
+      runId.value &&
+      !retrying.value &&
+      !querying.value &&
+      ['paused', 'unavailable', 'failed'].includes(phase.value)
+    ) {
+      retryMessage.value = ''
+      await query(runId.value, false)
+    }
+  }
+
+  async function retry() {
+    const id = runId.value
+    if (!id || !canRetry.value || querying.value || retrying.value) return
+    const request = revision
+    retrying.value = true
+    retryMessage.value = ''
+    try {
+      await retryer(id)
+      if (request === revision) start(id)
+    } catch (error) {
+      if (request !== revision) return
+      if (error instanceof ApiError && error.httpStatus === 409) {
+        retryMessage.value = '任务可能已启动或暂不可重新投递，正在核对状态。'
+        await query(id, false)
+        if (request === revision) {
+          retryMessage.value = '任务可能已启动或暂不可重新投递，请查看当前状态。'
+        }
+      } else {
+        retryMessage.value = '重新投递失败，请稍后重试。'
+      }
+    } finally {
+      if (request === revision) retrying.value = false
     }
   }
 
   if (getCurrentScope()) onScopeDispose(stop)
-  return { phase, message, querying, start, stop, refresh }
+  return { phase, message, querying, retrying, retryMessage, canRetry, start, stop, refresh, retry }
 }

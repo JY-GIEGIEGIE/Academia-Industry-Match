@@ -5,9 +5,9 @@ import {
   formatMetricValue,
   formatSnippetSource,
   getIntentActionState,
+  hasIntentMatch,
   intentCreationGuidance,
   intentInitiatorText,
-  resolveIntentMatchId,
 } from './display'
 
 test('snippet source labels support S-10 references, repeated snippets, and legacy fields', () => {
@@ -33,18 +33,59 @@ test('snippet source labels support S-10 references, repeated snippets, and lega
   assert.equal(formatSnippetSource({ source_ref: '', field: 'section' }), '来源：section')
 })
 
-test('metric formatting keeps missing values, zero, and unverified results distinct', () => {
-  for (const value of [null, undefined, '']) {
+test('metric values keep missing values and blank units distinct', () => {
+  for (const value of [null, undefined, '', '  ']) {
     assert.equal(formatMetricValue(value, 'mAh/g', '尚无核查数据'), '尚无核查数据')
     assert.equal(formatMetricValue(value, '', '未指定'), '未指定')
   }
-  assert.equal(formatMetricValue(0, 'mAh/g', '未指定'), '0 mAh/g')
   assert.equal(formatMetricValue('≥ 180', '', '未指定'), '≥ 180')
+  assert.equal(formatMetricValue(' 42 ', '  ', '未指定'), '42')
   assert.equal(formatMetricValue(42, undefined, '未指定'), '42')
-  assert.equal(formatMetricMatched(true), '符合')
-  assert.equal(formatMetricMatched(false), '不符合')
-  assert.equal(formatMetricMatched(null), '尚未核实')
-  assert.equal(formatMetricMatched(undefined), '尚未核实')
+})
+
+test('metric units are appended to numbers, comparisons, and ranges', () => {
+  for (const value of [
+    0,
+    12,
+    '16.1',
+    '>=10',
+    '<= 8',
+    '≤50',
+    '≥ 180',
+    '~90',
+    '>400',
+    '<5',
+    '≈12',
+    '±2',
+    '10-20',
+    '10–20',
+    '10~20',
+  ]) {
+    assert.equal(formatMetricValue(value, ' mS/cm ', '未指定'), `${value} mS/cm`)
+  }
+})
+
+test('metric text and values already carrying units retain their original wording', () => {
+  for (const [value, unit] of [
+    ['excellent air-stability', '%'],
+    ['morphology remains intact', '%'],
+    ['74% (300 cycles)', '%'],
+    ['>400 cycles', 'cycles'],
+    ['16.1 mS/cm', 'mS/cm'],
+  ]) {
+    assert.equal(formatMetricValue(` ${value} `, unit, '未指定'), value)
+  }
+})
+
+test('metric verification requires a recorded achievement value', () => {
+  for (const value of [null, undefined, '', ' \t ']) {
+    assert.equal(formatMetricMatched(false, value), '尚未核实')
+    assert.equal(formatMetricMatched(true, value), '尚未核实')
+  }
+  assert.equal(formatMetricMatched(true, 0), '符合')
+  assert.equal(formatMetricMatched(false, 'morphology remains intact'), '不符合')
+  assert.equal(formatMetricMatched(null, 12), '尚未核实')
+  assert.equal(formatMetricMatched(undefined, 12), '尚未核实')
 })
 
 test('intent permissions follow the pair publishers, initiator, status, and disclosure flag', () => {
@@ -134,10 +175,9 @@ test('intent initiator copy names the other party and only pending intents ask f
   }
 })
 
-test('intent match links prefer the stored match ID and fall back to the pair ID', () => {
-  const pair = { demand_id: 'dem_005', achievement_id: 'ach_123' }
-  assert.equal(resolveIntentMatchId({ ...pair, match_id: 'current_match' }), 'current_match')
+test('intent match links require a stored match ID', () => {
+  assert.equal(hasIntentMatch({ match_id: 'current_match' }), true)
   for (const match_id of [null, '']) {
-    assert.equal(resolveIntentMatchId({ ...pair, match_id }), 'match_dem_005_ach_123')
+    assert.equal(hasIntentMatch({ match_id }), false)
   }
 })

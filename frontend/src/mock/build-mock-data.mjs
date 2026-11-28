@@ -331,7 +331,14 @@ const matches = demands.flatMap((d, di) =>
         pending || stale
           ? null
           : {
-              tag_matches: [],
+              tag_matches: [
+                {
+                  dimension: 'tech_field',
+                  code: 'electrolyte',
+                  achievement_confidence: 0.95,
+                  demand_confidence: null,
+                },
+              ],
               snippets: [
                 {
                   side: 'achievement',

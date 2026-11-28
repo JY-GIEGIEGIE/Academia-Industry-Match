@@ -15,6 +15,7 @@ import type {
   MatchSummary,
   Page,
   Perspective,
+  PipelineRetryResult,
   PipelineRun,
   PublishAchievementRequest,
   PublishAchievementResult,
@@ -67,6 +68,7 @@ export interface ApiClient {
   publishDemand(request: PublishDemandRequest): Result<PublishDemandResult>
   getTaxonomy(): Result<Taxonomy>
   getPipelineRun(id: string): Result<PipelineRun>
+  retryPipelineRun(id: string): Result<PipelineRetryResult>
   getMatches(view: Perspective, id: string, params?: MatchListParams): Result<Page<MatchSummary>>
   getMatch(id: string): Result<Match>
   createIntent(request: CreateIntentRequest): Result<Intent>

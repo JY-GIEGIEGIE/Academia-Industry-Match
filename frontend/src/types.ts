@@ -95,7 +95,12 @@ export type Risk = Record<RiskDimension, { score: number; description: string }>
   overall: { summary: string; mitigation: string[] }
 }
 export interface Evidence {
-  tag_matches: { dimension: string; code: string }[]
+  tag_matches: {
+    dimension: string
+    code: string
+    achievement_confidence?: number | null
+    demand_confidence?: number | null
+  }[]
   snippets: { side: 'achievement' | 'demand'; field: string; text: string; source_ref: string }[]
   metric_matches: {
     name: string
@@ -172,6 +177,10 @@ export interface PipelineRun {
   started_at: string | null
   finished_at: string | null
   error?: string | null
+}
+export interface PipelineRetryResult {
+  run_id: string
+  dispatch_status: string
 }
 export type IntentStatus = 'expressed' | 'confirmed' | 'declined' | 'closed'
 export interface CreateIntentRequest {

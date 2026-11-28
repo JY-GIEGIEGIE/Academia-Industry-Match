@@ -5,7 +5,7 @@ import { auth } from '../auth'
 import IntentContactCard from '../components/IntentContactCard.vue'
 import { intentErrorMessage, useIntentActions } from '../composables/useIntentActions'
 import type { Intent, IntentStatus } from '../types'
-import { intentInitiatorText, intentStatusText, resolveIntentMatchId } from '../utils/display'
+import { hasIntentMatch, intentInitiatorText, intentStatusText } from '../utils/display'
 
 const PAGE_SIZE = 10
 const filters: { value: IntentStatus | 'all'; label: string }[] = [
@@ -213,10 +213,12 @@ onScopeDispose(() => revision++)
             </div>
             <div class="intent-row-actions">
               <el-button
+                v-if="hasIntentMatch(intent)"
                 tag="router-link"
-                :to="{ name: 'match-detail', params: { id: resolveIntentMatchId(intent) } }"
+                :to="{ name: 'match-detail', params: { id: intent.match_id } }"
                 >查看匹配详情</el-button
               >
+              <span v-else class="small-note">暂未生成匹配详情</span>
               <template v-if="canRespond(intent)">
                 <el-button
                   type="primary"

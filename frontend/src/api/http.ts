@@ -16,6 +16,7 @@ import type {
   MatchSummary,
   Page,
   Perspective,
+  PipelineRetryResult,
   PipelineRun,
   PublishAchievementRequest,
   PublishAchievementResult,
@@ -154,6 +155,12 @@ export class HttpApi implements ApiClient {
     return this.request<PipelineRun>(`/pipeline-runs/${encodeURIComponent(id)}`)
   }
 
+  retryPipelineRun(id: string) {
+    return this.request<PipelineRetryResult>(`/pipeline-runs/${encodeURIComponent(id)}/retry`, {
+      method: 'POST',
+    })
+  }
+
   getMatches(view: Perspective, id: string, query?: MatchListParams) {
     const side = view === 'enterprise' ? 'demands' : 'achievements'
     return this.request<Page<MatchSummary>>(`/${side}/${encodeURIComponent(id)}/matches`, { query })
@@ -167,40 +174,8 @@ export class HttpApi implements ApiClient {
     return this.request<Intent>('/intents', { method: 'POST', body })
   }
 
-  async listIntents(query?: IntentListParams) {
-    const response = await this.request<Page<Intent>>('/intents', { query })
-    const status = query?.status
-    if (!status) return response
-    const { pagination } = response.data
-    if (pagination.total === 0) return response
-
-    // The initial S-11 list endpoint accepts the query but ignores status.
-    // Filter the full authorized result set before calculating page boundaries.
-    const items: Intent[] = []
-    if (pagination.page === 1 && pagination.total_pages === 1) {
-      items.push(...response.data.items.filter((item) => item.status === status))
-    } else {
-      for (let page = 1; ; page++) {
-        const { data } = await this.request<Page<Intent>>('/intents', {
-          query: { ...query, page, page_size: 100 },
-        })
-        items.push(...data.items.filter((item) => item.status === status))
-        if (page >= data.pagination.total_pages) break
-      }
-    }
-    const { page, page_size } = pagination
-    return {
-      ...response,
-      data: {
-        items: items.slice((page - 1) * page_size, page * page_size),
-        pagination: {
-          page,
-          page_size,
-          total: items.length,
-          total_pages: Math.ceil(items.length / page_size),
-        },
-      },
-    }
+  listIntents(query?: IntentListParams) {
+    return this.request<Page<Intent>>('/intents', { query })
   }
 
   confirmIntent(id: string) {

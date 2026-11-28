@@ -9,6 +9,9 @@ const snippetSources = new Map([
   ['demand.title', '需求标题'],
 ])
 
+const comparisonPrefix = /^(?:[<>]=?|[≥≤~≈±])\s*/
+const numberOrRange = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:\s*[-–~]\s*[+-]?(?:\d+(?:\.\d+)?|\.\d+))?$/
+
 export function formatSnippetSource(snippet: {
   source_ref?: string | null
   field: string
@@ -24,12 +27,26 @@ export function formatMetricValue(
   unit: string | null | undefined,
   fallback: string,
 ): string {
-  if (value === null || value === undefined || value === '') return fallback
+  const text = value == null ? '' : String(value).trim()
+  if (!text) return fallback
   const suffix = unit?.trim()
-  return suffix ? `${value} ${suffix}` : String(value)
+  const numeric =
+    typeof value === 'number'
+      ? Number.isFinite(value)
+      : numberOrRange.test(text.replace(comparisonPrefix, ''))
+  return suffix && numeric ? `${text} ${suffix}` : text
 }
 
-export function formatMetricMatched(matched: boolean | null | undefined): string {
+export function formatMetricMatched(
+  matched: boolean | null | undefined,
+  achievementValue?: string | number | null,
+): string {
+  if (
+    achievementValue == null ||
+    (typeof achievementValue === 'string' && !achievementValue.trim())
+  ) {
+    return '尚未核实'
+  }
   if (matched === true) return '符合'
   if (matched === false) return '不符合'
   return '尚未核实'
@@ -100,8 +117,6 @@ export function intentCreationGuidance(
   }
 }
 
-export function resolveIntentMatchId(
-  intent: Pick<Intent, 'match_id' | 'demand_id' | 'achievement_id'>,
-): string {
-  return intent.match_id || `match_${intent.demand_id}_${intent.achievement_id}`
+export function hasIntentMatch(intent: Pick<Intent, 'match_id'>): intent is { match_id: string } {
+  return Boolean(intent.match_id)
 }

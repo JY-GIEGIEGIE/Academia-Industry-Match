@@ -438,9 +438,6 @@ dd {
 .score > div {
   white-space: nowrap;
 }
-.detail-heading > .score {
-  flex-shrink: 0;
-}
 .score-label {
   display: block;
   color: var(--muted);
@@ -586,6 +583,15 @@ dd {
   margin-top: 9px;
   font-size: 14px;
 }
+.detail-score {
+  text-align: right;
+  max-width: 310px;
+}
+.detail-heading .detail-score .small-note {
+  margin-top: 6px;
+  font-size: 12px;
+  text-wrap: pretty;
+}
 .score-large strong {
   font-size: 46px;
 }
@@ -673,6 +679,28 @@ summary {
   color: var(--muted);
   margin-top: 8px;
 }
+.detail-metrics {
+  margin-top: 18px;
+  font-size: 13px;
+}
+.metric-list,
+.tag-evidence-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.metric-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.metric-list strong {
+  max-width: 55%;
+  text-align: right;
+}
 .detail-section {
   border-top: 1px solid var(--line);
   padding: 29px 0;
@@ -687,6 +715,19 @@ summary {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 28px;
   margin-top: 24px;
+}
+.tag-evidence-list li {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.tag-evidence-list strong {
+  color: var(--ink);
 }
 .evidence-grid blockquote {
   padding: 14px 16px;
@@ -1003,6 +1044,9 @@ td {
   }
   .detail-heading p {
     font-size: 13px;
+  }
+  .detail-score {
+    max-width: 50%;
   }
   .comparison-grid {
     grid-template-columns: minmax(0, 1fr);

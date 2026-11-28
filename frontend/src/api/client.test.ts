@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fixtures, MockApi } from '../mock/api'
-import type { Intent, IntentContactResponse, LoginData } from '../types'
+import type { Intent, IntentContactResponse, LoginData, PipelineRun } from '../types'
 import { apiMode, ApiError, isContactRevealed, normalizeIntentContact } from './index'
 import { HttpApi } from './http'
 import { getAccessToken, setAccessToken } from './session'
@@ -140,51 +140,57 @@ test('HTTP encodes path and query values while preserving false and zero', async
   assert.equal(requests[3].pathname, '/api/v1/achievements/%E6%88%90%E6%9E%9C%201/matches')
 })
 
-test('HTTP returns correctly paginated intent status results when S-11 ignores the status filter', async () => {
-  const rows = Array.from({ length: 103 }, (_, index) => ({
-    intent_id: String(index),
-    status: index % 2 ? 'declined' : 'confirmed',
-  }))
-  const requests: URLSearchParams[] = []
-  const api = new HttpApi({
-    fetch: async (input) => {
-      const query = new URL(String(input), 'https://api.example.invalid').searchParams
-      requests.push(query)
-      const page = Number(query.get('page'))
-      const page_size = Number(query.get('page_size'))
-      return success({
-        items: rows.slice((page - 1) * page_size, page * page_size),
-        pagination: {
-          page,
-          page_size,
-          total: rows.length,
-          total_pages: Math.ceil(rows.length / page_size),
-        },
-      })
-    },
-  })
-  const response = await api.listIntents({
+test('HTTP sends intent filters once and keeps server pagination', async () => {
+  const params = {
     page: 26,
     page_size: 2,
     status: 'confirmed',
     demand_id: 'd-1',
     achievement_id: 'a-1',
-  })
-  assert.deepEqual(response.data.pagination, { page: 26, page_size: 2, total: 52, total_pages: 26 })
-  assert.deepEqual(
-    response.data.items.map((item) => item.intent_id),
-    ['100', '102'],
-  )
-  assert.equal(requests.length, 3)
-  assert.deepEqual(
-    requests.map((query) => query.get('page')),
-    ['26', '1', '2'],
-  )
-  for (const query of requests) {
-    assert.equal(query.get('status'), 'confirmed')
-    assert.equal(query.get('demand_id'), 'd-1')
-    assert.equal(query.get('achievement_id'), 'a-1')
+  } as const
+  const page = {
+    items: [
+      { intent_id: '100', status: 'confirmed' },
+      { intent_id: '102', status: 'confirmed' },
+    ],
+    pagination: { page: 26, page_size: 2, total: 52, total_pages: 26 },
   }
+  const requests: URL[] = []
+  const api = new HttpApi({
+    fetch: async (input) => {
+      requests.push(new URL(String(input), 'https://api.example.invalid'))
+      return success(page)
+    },
+  })
+  assert.deepEqual((await api.listIntents(params)).data, page)
+  assert.equal(requests.length, 1)
+  assert.equal(requests[0].pathname, '/api/v1/intents')
+  assert.deepEqual(Object.fromEntries(requests[0].searchParams), {
+    ...params,
+    page: '26',
+    page_size: '2',
+  })
+})
+
+test('HTTP retries the encoded pipeline run via POST and preserves conflicts', async () => {
+  const id = 'run/demo 1'
+  const data = { run_id: id, dispatch_status: 'submitted' }
+  const responses = [
+    Response.json({ code: 0, message: 'success', data }, { status: 202 }),
+    failure(409, 'Matching task already started'),
+  ]
+  const api = new HttpApi({
+    getToken: () => 'test-token',
+    fetch: async (input, init) => {
+      assert.equal(input, '/api/v1/pipeline-runs/run%2Fdemo%201/retry')
+      assert.equal(init?.method, 'POST')
+      assert.equal(init?.body, undefined)
+      assert.equal(new Headers(init?.headers).get('Authorization'), 'Bearer test-token')
+      return responses.shift()!
+    },
+  })
+  assert.deepEqual((await api.retryPipelineRun(id)).data, data)
+  await assert.rejects(api.retryPipelineRun(id), apiError(409, 'Matching task already started'))
 })
 
 test('HTTP normalizes both intent contact formats and respects explicit disclosure flags', async () => {
@@ -346,6 +352,8 @@ test('Mock runs the publish and intent workflows for both demo accounts', async 
   assert.equal((await api.getAchievements({ trl_max: 9 })).data.pagination.total, 0)
   const { run_id } = (await api.publishAchievement(publishAchievement)).data
   await assert.rejects(api.publishAchievement(publishAchievement), apiError(409))
+  await assert.rejects(api.retryPipelineRun(run_id), apiError(409))
+  await assert.rejects(api.retryPipelineRun('missing-run'), apiError(404))
   const published = (await api.getAchievement(achievement_id)).data
   assert.equal(published.clean_status, 'published')
   assert.equal(published.publisher_user_id, researcher.user_id)
@@ -366,6 +374,7 @@ test('Mock runs the publish and intent workflows for both demo accounts', async 
   assert.ok(finished.data.finished_at)
 
   const enterprise = (await api.login('enterprise_demo', 'test-only')).data.user
+  await assert.rejects(api.retryPipelineRun(run_id), apiError(403))
   assert.equal(enterprise.user_id, 'user_enterprise_demo')
   assert.equal(enterprise.role, 'enterprise')
   await assert.rejects(api.publishAchievement(publishAchievement), apiError(403))
@@ -428,6 +437,10 @@ test('Mock runs the publish and intent workflows for both demo accounts', async 
     contact.contacts.map((party) => party.email),
     ['researcher@example.invalid', 'enterprise@example.invalid'],
   )
+  assert.deepEqual(
+    contact.contacts.map((party) => party.phone),
+    ['138****0000', '139****0000'],
+  )
   await api.login('enterprise_demo', 'test-only')
   assert.deepEqual((await api.getIntentContact(intent.intent_id)).data, contact)
   await assert.rejects(api.getIntentContact(second.intent_id), apiError(403))
@@ -478,6 +491,24 @@ test('Mock restores publication, intent, and pipeline state from browser session
     setAccessToken(enterprise.token)
     const reopened = new MockApi(fixtures, 0, getAccessToken)
     assert.equal((await reopened.getIntentContact(intent_id)).data.contacts.length, 2)
+
+    const storageKey = 'aim_mock_session_v1'
+    const snapshot = JSON.parse(store.get(storageKey)!) as {
+      runs: [string, { run: PipelineRun; polled: boolean }][]
+    }
+    const task = snapshot.runs.find(([id]) => id === run_id)![1]
+    task.run = { ...task.run, status: 'failed', started_at: null, finished_at: null }
+    store.set(storageKey, JSON.stringify(snapshot))
+    const retryable = new MockApi(fixtures, 0, getAccessToken)
+    await assert.rejects(retryable.getPipelineRun(run_id), apiError(404))
+    await assert.rejects(retryable.retryPipelineRun(run_id), apiError(403))
+    setAccessToken(researcher.token)
+    assert.deepEqual((await retryable.retryPipelineRun(run_id)).data, {
+      run_id,
+      dispatch_status: 'submitted',
+    })
+    await assert.rejects(retryable.retryPipelineRun(run_id), apiError(409))
+    assert.equal((await retryable.getPipelineRun(run_id)).data.status, 'running')
   } finally {
     setAccessToken(null)
     Reflect.deleteProperty(globalThis, 'window')

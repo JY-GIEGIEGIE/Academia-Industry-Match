@@ -10,9 +10,10 @@ const props = defineProps<{
   title: string
 }>()
 const emit = defineEmits<{ finished: [] }>()
-const { phase, message, querying, start, refresh } = usePipelineRun({
-  onFinished: () => emit('finished'),
-})
+const { phase, message, querying, retrying, retryMessage, canRetry, start, refresh, retry } =
+  usePipelineRun({
+    onFinished: () => emit('finished'),
+  })
 watch(() => props.runId, start, { immediate: true })
 const recommendations = computed(() => {
   const route = recommendationsRoute(auth.isResearcher ? 'researcher' : 'enterprise')
@@ -30,7 +31,7 @@ const status = computed(() => {
     case 'failed':
       return { type: 'error', title: '匹配任务执行失败' } as const
     case 'paused':
-      return { type: 'warning', title: '任务仍在处理中，请稍候手动刷新' } as const
+      return { type: 'warning', title: '匹配状态查询已暂停' } as const
     case 'unavailable':
       return { type: 'warning', title: message.value } as const
     default:
@@ -46,6 +47,7 @@ const status = computed(() => {
     <div aria-live="polite">
       <el-alert :title="status.title" :type="status.type" :closable="false" show-icon />
     </div>
+    <p v-if="retryMessage" class="small-note" role="status">{{ retryMessage }}</p>
     <el-button
       v-if="phase === 'success' || phase === 'partial'"
       tag="router-link"
@@ -54,13 +56,17 @@ const status = computed(() => {
     >
       前往查看推荐结果
     </el-button>
-    <el-button
+    <div
       v-else-if="phase === 'paused' || phase === 'unavailable' || phase === 'failed'"
-      :loading="querying"
-      @click="refresh"
+      class="run-actions"
     >
-      {{ phase === 'failed' ? '重新查询状态' : '手动刷新状态' }}
-    </el-button>
+      <el-button :loading="querying" :disabled="retrying" @click="refresh">
+        手动刷新状态
+      </el-button>
+      <el-button v-if="canRetry" :loading="retrying" :disabled="querying" @click="retry">
+        重新投递匹配任务
+      </el-button>
+    </div>
   </section>
 </template>
 
@@ -75,5 +81,13 @@ const status = computed(() => {
 }
 .run-tracker .el-button {
   justify-self: start;
+}
+.run-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.run-actions .el-button {
+  margin-left: 0;
 }
 </style>

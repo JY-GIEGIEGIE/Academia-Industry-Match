@@ -15,6 +15,7 @@ import {
   safeSource,
 } from '../catalog'
 import PipelineRunTracker from '../components/PipelineRunTracker.vue'
+import { formatMetricValue } from '../utils/display'
 import type {
   Achievement,
   AchievementSummary,
@@ -198,7 +199,7 @@ function publishErrorMessage(error: unknown) {
       case 422:
         return '发布资料校验失败，请重新选择记录后再试。'
       case 503:
-        return '发布服务暂时不可用，请稍后重试。'
+        return '记录可能已发布，但匹配任务投递失败。请先刷新列表核对发布状态，避免重复发布。'
       case undefined:
         return '无法连接发布服务，请检查网络后重试。'
     }
@@ -234,9 +235,12 @@ async function publish() {
     await nextTick()
     trackersPanel.value?.scrollIntoView({ block: 'nearest' })
   } catch (error) {
-    if (!active) return
+    if (!active || auth.user?.user_id !== user.user_id) return
     if (selectedId.value === objectId) publishError.value = publishErrorMessage(error)
-    if (error instanceof ApiError && error.httpStatus === 409) {
+    if (error instanceof ApiError && error.httpStatus === 503) {
+      refreshCatalog(side)
+      await Promise.all([fetchList(), selectedId.value && fetchDetail(selectedId.value)])
+    } else if (error instanceof ApiError && error.httpStatus === 409) {
       void fetchList()
       if (selectedId.value === objectId) void fetchDetail(objectId)
     }
@@ -417,6 +421,10 @@ onScopeDispose(() => {
                   <dd>{{ recordTrl(achievement) }}</dd>
                 </div>
                 <div>
+                  <dt>成熟度依据</dt>
+                  <dd>{{ achievement.trl_evidence || '未提供' }}</dd>
+                </div>
+                <div>
                   <dt>审核状态</dt>
                   <dd>
                     <el-tag
@@ -456,6 +464,20 @@ onScopeDispose(() => {
                   </dd>
                 </div>
               </dl>
+              <div class="preview-text">
+                <h4>关键指标</h4>
+                <ul v-if="achievement.key_metrics?.length" class="metric-list">
+                  <li v-for="(metric, index) in achievement.key_metrics" :key="index">
+                    <span>{{ metric.name }}</span>
+                    <strong>{{ formatMetricValue(metric.value, metric.unit, '未提供') }}</strong>
+                  </li>
+                </ul>
+                <p v-else class="preview-note">未提供</p>
+              </div>
+              <details class="preview-abstract">
+                <summary>查看原文摘要</summary>
+                <p class="abstract-text">{{ achievement.abstract_original || '尚无摘要' }}</p>
+              </details>
             </template>
 
             <template v-if="demand">
@@ -474,6 +496,13 @@ onScopeDispose(() => {
                 <p>{{ demand.expected_solution }}</p>
               </div>
               <dl class="preview-fields">
+                <div>
+                  <dt>行业与规模</dt>
+                  <dd>
+                    {{ label('industry', demand.enterprise.industry) }} ·
+                    {{ label('enterprise_size', demand.enterprise.size) }}
+                  </dd>
+                </div>
                 <div>
                   <dt>最低成熟度要求</dt>
                   <dd>{{ recordTrl(demand) }}</dd>
@@ -502,16 +531,32 @@ onScopeDispose(() => {
                   <dt>周期</dt>
                   <dd>{{ demand.timeline || '待确认' }}</dd>
                 </div>
+                <div>
+                  <dt>知识产权要求</dt>
+                  <dd>{{ demand.ip_requirement || '未提供' }}</dd>
+                </div>
+                <div>
+                  <dt>有效期</dt>
+                  <dd>{{ demand.valid_until || '未提供' }}</dd>
+                </div>
+                <div>
+                  <dt>需求状态</dt>
+                  <dd>{{ demand.status ? label('status', demand.status) : '未提供' }}</dd>
+                </div>
               </dl>
               <div class="preview-text">
                 <h4>技术指标</h4>
-                <ul v-if="demand.technical_metrics.length" class="preview-metrics">
+                <ul v-if="demand.technical_metrics?.length" class="metric-list">
                   <li v-for="(metric, index) in demand.technical_metrics" :key="index">
                     <span>{{ metric.name }}</span>
-                    <strong>{{ metric.value }} {{ metric.unit }}</strong>
+                    <strong>{{ formatMetricValue(metric.value, metric.unit, '未指定') }}</strong>
                   </li>
                 </ul>
-                <p v-else class="preview-note">待确认</p>
+                <p v-else class="preview-note">暂无指标要求</p>
+              </div>
+              <div class="preview-text">
+                <h4>来源说明</h4>
+                <p>{{ demand.source_note || '未提供' }}</p>
               </div>
             </template>
           </template>
@@ -681,22 +726,11 @@ onScopeDispose(() => {
 .preview-fields dd {
   margin: 2px 0 0;
 }
-.preview-metrics {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+.preview-abstract {
+  font-size: 13px;
 }
-.preview-metrics li {
-  display: flex;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--line);
-}
-.preview-metrics strong {
-  flex-shrink: 0;
-  max-width: 55%;
+.preview-abstract p {
+  margin-top: 8px;
 }
 .publish-actions {
   display: grid;

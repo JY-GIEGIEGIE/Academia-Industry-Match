@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { api, apiMode } from '../api'
 import { auth } from '../auth'
-import { loadTaxonomy, label, labels, safeSource } from '../catalog'
+import { catalog, loadTaxonomy, label, labels, safeSource } from '../catalog'
 import type { Achievement, Demand, Match, RiskDimension } from '../types'
 import Score from '../components/Score.vue'
 import Icon from '../components/Icon.vue'
@@ -16,6 +16,17 @@ const backToRecommendations = computed(() =>
   recommendationsRoute(auth.user?.role ?? 'enterprise', route.query),
 )
 const isMock = apiMode === 'mock'
+const dateTime = new Intl.DateTimeFormat('zh-CN', {
+  dateStyle: 'medium',
+  timeStyle: 'medium',
+})
+const cleanStatusLabels: Record<string, string> = {
+  raw: '原始',
+  cleaned: '已清洗',
+  labeled: '已标注',
+  embedded: '已向量化',
+  published: '已发布',
+}
 const busy = ref(true),
   error = ref('')
 const match = ref<Match | null>(null),
@@ -37,6 +48,18 @@ const usableEvidence = computed(() => {
     ? evidence
     : null
 })
+function dimensionLabel(dimension: string) {
+  return (
+    catalog.taxonomy?.dimensions.find((item) => item.dimension === dimension)?.label ?? dimension
+  )
+}
+function confidence(value?: number | null) {
+  return value?.toFixed(2) ?? '未提供'
+}
+function formatCreatedAt(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? '未提供' : dateTime.format(date)
+}
 let revision = 0
 async function load() {
   const request = ++revision
@@ -78,7 +101,10 @@ watch(() => route.params.id, load, { immediate: true })
           >配对已失效，推荐理由、风险和证据待重算</span
         >
       </div>
-      <Score :value="match.total_score" large :stale="match.is_stale" />
+      <div class="detail-score">
+        <Score :value="match.total_score" large :stale="match.is_stale" />
+        <p class="small-note">适配度仅反映技术契合程度，不代表合作成交概率。</p>
+      </div>
     </header>
     <div class="comparison-grid">
       <section class="comparison-column" aria-labelledby="achievement-heading">
@@ -157,6 +183,58 @@ watch(() => route.params.id, load, { immediate: true })
           /></a>
           <p v-else class="small-note">尚无可访问的来源链接。</p>
         </details>
+        <details class="source-disclosure">
+          <summary>查看其他成果资料</summary>
+          <dl class="context-facts">
+            <div>
+              <dt>成熟度依据</dt>
+              <dd>{{ achievement.trl_evidence || '未提供' }}</dd>
+            </div>
+            <div>
+              <dt>材料体系</dt>
+              <dd>{{ achievement.material_system || '未提供' }}</dd>
+            </div>
+            <div>
+              <dt>工艺路线</dt>
+              <dd>{{ achievement.process?.join('、') || '未提供' }}</dd>
+            </div>
+            <div>
+              <dt>DOI</dt>
+              <dd>{{ achievement.doi || '未提供' }}</dd>
+            </div>
+            <div>
+              <dt>期刊/会议</dt>
+              <dd>{{ achievement.venue || '未提供' }}</dd>
+            </div>
+            <div>
+              <dt>关键词</dt>
+              <dd>{{ achievement.keywords?.join('、') || '未提供' }}</dd>
+            </div>
+            <div>
+              <dt>主题</dt>
+              <dd>{{ achievement.topics?.join('、') || '未提供' }}</dd>
+            </div>
+            <div>
+              <dt>清洗状态</dt>
+              <dd>
+                {{
+                  cleanStatusLabels[achievement.clean_status] ??
+                  (achievement.clean_status || '未提供')
+                }}
+              </dd>
+            </div>
+          </dl>
+          <div class="detail-metrics">
+            <h4>关键指标</h4>
+            <ul v-if="achievement.key_metrics?.length" class="metric-list">
+              <li v-for="(metric, index) in achievement.key_metrics" :key="index">
+                <span>{{ metric.name }}</span>
+                <strong>{{ formatMetricValue(metric.value, metric.unit, '未提供') }}</strong>
+              </li>
+            </ul>
+            <p v-else class="small-note">未提供</p>
+          </div>
+        </details>
       </section>
       <section class="comparison-column" aria-labelledby="demand-heading">
         <div class="section-label">
@@ -176,6 +254,10 @@ watch(() => route.params.id, load, { immediate: true })
           <div>
             <dt>企业化名</dt>
             <dd>{{ demand.enterprise.display_name }}</dd>
+          </div>
+          <div>
+            <dt>技术方向</dt>
+            <dd>{{ labels('tech_field', demand.tech_fields) }}</dd>
           </div>
           <div>
             <dt>成熟度要求</dt>
@@ -201,6 +283,16 @@ watch(() => route.params.id, load, { immediate: true })
         <div class="expected-solution">
           <h4>期望方案</h4>
           <p>{{ demand.expected_solution }}</p>
+        </div>
+        <div class="detail-metrics">
+          <h4>技术指标</h4>
+          <ul v-if="demand.technical_metrics?.length" class="metric-list">
+            <li v-for="(metric, index) in demand.technical_metrics" :key="index">
+              <span>{{ metric.name }}</span>
+              <strong>{{ formatMetricValue(metric.value, metric.unit, '未指定') }}</strong>
+            </li>
+          </ul>
+          <p v-else class="small-note">暂无指标要求</p>
         </div>
         <details class="source-disclosure">
           <summary>查看其他需求资料</summary>
@@ -239,7 +331,19 @@ watch(() => route.params.id, load, { immediate: true })
         {{ match.is_stale ? '当前配对已失效，需重新计算推荐理由。' : match.reason }}
       </p>
       <template v-if="usableEvidence">
-        <div class="evidence-grid">
+        <template v-if="usableEvidence.tag_matches?.length">
+          <h3 class="subheading">命中的标签</h3>
+          <ul class="tag-evidence-list">
+            <li v-for="(tag, index) in usableEvidence.tag_matches" :key="index">
+              <strong
+                >{{ dimensionLabel(tag.dimension) }} · {{ label(tag.dimension, tag.code) }}</strong
+              >
+              <span>成果置信度 {{ confidence(tag.achievement_confidence) }}</span>
+              <span>需求置信度 {{ confidence(tag.demand_confidence) }}</span>
+            </li>
+          </ul>
+        </template>
+        <div v-if="usableEvidence.snippets?.length" class="evidence-grid">
           <blockquote
             v-for="(snippet, idx) in usableEvidence.snippets"
             :key="snippet.source_ref + '-' + idx"
@@ -251,30 +355,31 @@ watch(() => route.params.id, load, { immediate: true })
             <cite>{{ formatSnippetSource(snippet) }}</cite>
           </blockquote>
         </div>
-        <h3 class="subheading">技术指标对照</h3>
-        <div class="table-scroll" tabindex="0" role="region" aria-label="技术指标对照表">
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">指标</th>
-                <th scope="col">企业要求</th>
-                <th scope="col">成果资料</th>
-                <th scope="col">核查状态</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="metric in usableEvidence.metric_matches" :key="metric.name">
-                <th scope="row">{{ metric.name }}</th>
-                <td>{{ formatMetricValue(metric.required_value, metric.unit, '未指定') }}</td>
-                <td>
-                  {{ formatMetricValue(metric.achievement_value, metric.unit, '尚无核查数据') }}
-                </td>
-                <td>{{ formatMetricMatched(metric.matched) }}</td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p v-if="!usableEvidence.metric_matches?.length" class="small-note">尚无指标对照资料。</p>
+        <template v-if="usableEvidence.metric_matches?.length">
+          <h3 class="subheading">技术指标对照</h3>
+          <div class="table-scroll" tabindex="0" role="region" aria-label="技术指标对照表">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">指标</th>
+                  <th scope="col">企业要求</th>
+                  <th scope="col">成果资料</th>
+                  <th scope="col">核查状态</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="metric in usableEvidence.metric_matches" :key="metric.name">
+                  <th scope="row">{{ metric.name }}</th>
+                  <td>{{ formatMetricValue(metric.required_value, metric.unit, '未指定') }}</td>
+                  <td>
+                    {{ formatMetricValue(metric.achievement_value, metric.unit, '尚无核查数据') }}
+                  </td>
+                  <td>{{ formatMetricMatched(metric.matched, metric.achievement_value) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
       </template>
       <div v-else class="pending-analysis">
         <Icon name="info" />
@@ -282,9 +387,7 @@ watch(() => route.params.id, load, { immediate: true })
           <strong>{{ match.is_stale ? '匹配证据待重算' : '暂无精排证据' }}</strong>
           <p>
             {{
-              match.is_stale
-                ? '当前配对已失效，需重新计算匹配证据。'
-                : '精排完成后将在此展示原文摘录与指标对照。'
+              match.is_stale ? '当前配对已失效，需重新计算匹配证据。' : '精排完成后可查看匹配证据。'
             }}
           </p>
         </div>
@@ -345,6 +448,22 @@ watch(() => route.params.id, load, { immediate: true })
         <div>
           <dt>标签版本</dt>
           <dd>{{ match.taxonomy_version }}</dd>
+        </div>
+        <div>
+          <dt>标签分</dt>
+          <dd>{{ match.tag_score }}</dd>
+        </div>
+        <div>
+          <dt>语义分</dt>
+          <dd>{{ match.semantic_score }}</dd>
+        </div>
+        <div>
+          <dt>精排分</dt>
+          <dd>{{ match.llm_score ?? '未精排' }}</dd>
+        </div>
+        <div>
+          <dt>计算时间</dt>
+          <dd>{{ formatCreatedAt(match.created_at) }}</dd>
         </div>
         <div v-if="isMock">
           <dt>数据来源</dt>

@@ -92,8 +92,8 @@ function reset() {
 }
 function riskLabel(match: MatchSummary) {
   if (match.is_stale) return '风险待重算'
-  if (match.risk_overall_score == null) return isMock ? '风险待精排/评估' : '四维风险见详情'
-  return `综合风险 ${match.risk_overall_score}/5`
+  if (isMock && match.risk_overall_score != null) return `综合风险 ${match.risk_overall_score}/5`
+  return '四维风险见详情'
 }
 function detailQuery() {
   return {
@@ -179,9 +179,10 @@ watch([() => route.fullPath, () => auth.user?.user_id], load, { immediate: true 
             {{ option.title }}
           </option>
         </select>
-        <RouterLink v-if="!busy && !myOption" class="source-link" to="/publish">
-          前往发布{{ objectLabel }}
-        </RouterLink>
+        <p v-if="!busy && !myOption" class="small-note">
+          你尚未发布{{ objectLabel }}<template v-if="current">，当前为数据池参考对象</template>。
+          <RouterLink class="source-link" to="/publish">前往发布{{ objectLabel }}</RouterLink>
+        </p>
         <div v-if="currentDemand" class="context-summary">
           <span v-if="currentDemand.is_simulated" class="data-label">模拟需求</span>
           <h3>{{ currentDemand.title }}</h3>
@@ -317,8 +318,15 @@ watch([() => route.fullPath, () => auth.user?.user_id], load, { immediate: true 
                       ' 年 · ' +
                       label('type', match.achievement_summary.type)
                     : match.demand_summary.enterprise.display_name
-                }}</span
-                ><span class="data-label">{{
+                }}</span>
+                <span v-if="view === 'enterprise'"
+                  >TRL {{ label('trl', match.achievement_summary.trl) }}</span
+                >
+                <span v-else>
+                  {{ label('industry', match.demand_summary.enterprise.industry) }} ·
+                  {{ label('enterprise_size', match.demand_summary.enterprise.size) }}
+                </span>
+                <span class="data-label">{{
                   view === 'enterprise' ? '真实论文' : '模拟需求'
                 }}</span>
               </div>
@@ -349,8 +357,7 @@ watch([() => route.fullPath, () => auth.user?.user_id], load, { immediate: true 
               <Score :value="match.total_score" :stale="match.is_stale" /><span
                 class="risk-summary"
                 :class="{
-                  'risk-pending': match.is_stale || (isMock && match.risk_overall_score == null),
-                  'risk-neutral': !isMock && !match.is_stale && match.risk_overall_score == null,
+                  'risk-pending': match.is_stale,
                 }"
                 >{{ riskLabel(match) }}</span
               ><RouterLink
