@@ -11,9 +11,11 @@
 | `weak_labels.py` | 调 DashScope `qwen3.8-flash` 生成 0/1/2 弱标签，缓存到 `data/interim/` |
 | `llm_eval.py` | 对 50 对人工 pair 和 20 条 query 候选跑同一 LLM grader，作为基线 |
 | `select_labels.py` | 按文件顺序选取确定性弱标签子集（最终模型用 1392 条） |
+| `reranker_eval.py` | pair AUC/accuracy 与 query nDCG@10 评估函数，供训练、消融和最终模型脚本复用 |
 | `train_reranker.py` | 单模型训练、GroupKFold CV、B2/reranker/LLM 对比 |
 | `experiment_variants.py` | binary / regression / LambdaRank / B2 融合的消融实验 |
 | `final_reranker.py` | 最终 hybrid（binary 0.65 + regression 0.15 + B2 0.20），10-seed 集成 |
+| `backfill_reranker_scores.py` | 回填已有 `match_score` 行的 reranker 三列（不改 `total_score`） |
 
 ## 复现命令
 

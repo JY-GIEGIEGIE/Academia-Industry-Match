@@ -3,7 +3,7 @@
 
 依据：
   - data/spec/data_contract_v0.1.md §4.10（match_score 字段）
-  - docs/02-需求分析/数据API契约_v0.1.md §6.4（risk/evidence 结构）
+  - docs/02-需求分析/数据API契约_v0.1.2.md §6.4（risk/evidence 结构）
   - docs/09-项目管理/第二轮冲刺任务分配_2026-11-25.md（S-10）
 
 做什么：

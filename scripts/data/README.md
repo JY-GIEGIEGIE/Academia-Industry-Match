@@ -1,6 +1,6 @@
 # scripts/data
 
-本目录包含数据采集、清洗、种子生成、抽取、导入和核验脚本，支持 v0.1 薄切片与全量数据。运行参数与依赖见各节说明。
+本目录包含数据采集、清洗、种子生成、抽取、导入、标注、评测和核验脚本，支持 v0.1-thin、v0.1、v0.1.1 与 v0.1.2 数据。运行参数与依赖见各节说明。
 
 ## 1. 脚本一览
 
@@ -13,10 +13,22 @@
 | `make_eval_templates.py` | 生成 20 条检索 query + 50 对 pair 模板 | `data/eval/retrieval_queries_*.csv/.jsonl`、`data/eval/pair_labels_*.csv/.jsonl` |
 | `validate_thin_slice.py` | 校验数量、字段、重复、模拟标记和全量来源追溯 | 终端报告 |
 | `review_demands.py` | 只读核验指定私有交接目录的需求与企业 | 通过 `--output` 指定的统计 JSON；不修改输入 |
+| `extract_labels.py` | Qwen 标签/TRL/指标抽取，JSON schema + 证据 + confidence | `data/processed/achievements_labeled_*.jsonl`、`capability_profiles_*.jsonl`、抽取清单 |
+| `embed.py` | Qwen 1024 维向量化，按 `text_hash` 缓存 | `data/processed/embeddings_*.jsonl`、embed 清单 |
+| `evaluate.py` | BM25 / 纯向量 / 标签+向量基线评测 | `data/manifests/baseline_*`、`error_analysis_*` |
+| `load_db.py` | 迁移、全量导入、幂等与一致性检查 | `data/manifests/import_*.json`、`load_report_*.md` |
+| `build_v011_dataset.py` | 从 v0.1 生成 v0.1.1（S-07 补丁、datetime、TRL 状态规范化） | v0.1.1 `data/processed/` 文件、清单与质量报告 |
+| `build_v012_scenario.py` | 从 v0.1.1 生成 v0.1.2（过滤低置信 `application_scenario`） | v0.1.2 `data/processed/` 文件、清单与质量报告 |
+| `s08_analysis.py` | S-08 只读质量/评测分析，生成 addendum 与错误分析 | `data/manifests/baseline_*_s08_addendum.md`、`error_analysis_*`、`needs_review_disposition_*`、`proposed_data_corrections_*` |
+| `prelabel_eval.py` | 用 LLM 预标 query/pair，产出人工复核工作表 | `data/interim/s09_review/*.csv`、预标清单 |
+| `make_double_label_sheet.py` | 生成不含 LLM 分数的独立双标空白表 | `data/interim/s09_review/` 下的双标空白表 |
+| `apply_eval_annotations.py` | 合并人工复核标注为正式评测文件 | `data/eval/retrieval_queries_*`、`pair_labels_*` |
+| `adjudicate_eval.py` | 按差距口径裁决双标分歧并写回正式评测文件 | 裁决后的 query/pair 文件 |
+| `eval_kappa.py` | 计算两套标注的加权 Cohen's kappa | kappa 报告（Markdown / JSON） |
 
 ## 2. 运行顺序
 
-下面命令都从仓库根目录执行，不依赖仓库外部的文件夹命名。如果只是启动前端演示，直接用仓库里的 fixtures 就行，不用重跑数据采集。
+下面命令都从仓库根目录执行，不依赖仓库外部的文件夹命名。如果只是启动前端 Mock 演示，直接用仓库里的 fixtures 就行，不用重跑数据采集。
 
 ```bash
 # 可选：提高 OpenAlex 配额
@@ -28,6 +40,13 @@ python scripts/data/build_thin_slice.py --run-id thin-20261117 --version v0.1-th
 python scripts/data/make_seed_data.py
 python scripts/data/make_eval_templates.py --version v0.1-thin
 python scripts/data/validate_thin_slice.py --version v0.1-thin
+```
+
+生成 v0.1.1 / v0.1.2 交付文件（需先在 `data/processed/` 放好 v0.1 全量数据）：
+
+```bash
+python scripts/data/build_v011_dataset.py --source-version v0.1 --target-version v0.1.1
+python scripts/data/build_v012_scenario.py --source-version v0.1.1 --target-version v0.1.2
 ```
 
 要核验组内 S-02 v0.1 全量需求时，运行：
@@ -71,7 +90,11 @@ python scripts/data/review_demands.py --data-root "/path/to/private-handoff" --o
 - `extract_labels.py`：Qwen 标签/TRL/指标抽取，JSON schema + 证据 + confidence；
 - `embed.py`：Qwen `qwen3.7-text-embedding-flash` 1024 维向量化，`text_hash` 缓存；
 - `load_db.py`：已提供（见第 8 节），已在 PostgreSQL 16.16 + pgvector 0.8.7 上验证 300 条全量导入与重复导入；
-- `evaluate.py`：Recall@10、Precision@5、nDCG@10；本冲刺先做 B0—B2 三组基线（BM25 / 纯向量 / 标签+向量），B3（LLM 精排）待匹配引擎就绪后补。
+- `evaluate.py`：Recall@10、Precision@5、nDCG@10；B0—B2 三组基线（BM25 / 纯向量 / 标签+向量）已产出，B3（标签+向量+LLM 精排）仍未纳入正式基线；
+- S-08/S-09 标注与评测链：`prelabel_eval.py` → `make_double_label_sheet.py` → `apply_eval_annotations.py` → `adjudicate_eval.py` → `eval_kappa.py`；结果见 `docs/09-项目管理/评测标注/`；
+- `scripts/match/b2_matcher.py`、`p1_rerank.py`：S-10 匹配引擎，读取 v0.1.2 数据并写 `match_score`，说明见 `docs/09-项目管理/匹配引擎说明_2026-11-25.md`；
+- `scripts/training/`：S-16 弱监督 reranker 训练、评估与回填，见 `scripts/training/README.md`；
+- `scripts/dev/`：开发库创建、演示种子与 Gate 1 检查，见 `scripts/dev/README.md`。
 
 ## 7. 共享 API 客户端
 
@@ -134,4 +157,4 @@ python scripts/data/load_db.py --dsn "$DATABASE_URL" --migrate \
 
 验证记录（2026-11-20，psycopg 3.3.9 + Docker PostgreSQL 16.16 + pgvector 0.8.7）：空库（public 0 表）一键迁移成功；导入 300 成果 / 100 需求 / 25 企业 / 20 query / 50 pair；连续三次导入数量不变，重复 DOI 0、孤儿向量 0、外键 0、`vector(1024)` 正常；主库从薄切片 100/20/10 覆盖到全量 300/100/25，`v0.1-thin` 残留 0；zip 与 processed 文件的 SHA-256 与 `private_data_v0.1.json` 一致。薄切片记录见 `docs/09-项目管理/BE2验收记录_v0.1-thin_2026-11-19.md`。
 
-标签、抽取、画像已支持导入（`--labeled` / `--profiles`）。标签 code 按 `taxonomy_v0.1.md` 校验；每个成果最多 2 个 `tech_field`、恰好 1 个 `is_primary`。没有 `tech_field` 标签只警告（覆盖率问题）；有 `tech_field` 但缺主标签、多个主标签或超过 2 个 `tech_field` 直接报错；重跑会先删除该批成果的旧标签/抽取/画像再重建，避免主标签唯一索引冲突。`match_score` 表已建好，导入留给匹配引擎。
+标签、抽取、画像已支持导入（`--labeled` / `--profiles`）。标签 code 按 `taxonomy_v0.1.md` 校验；每个成果最多 2 个 `tech_field`、恰好 1 个 `is_primary`。没有 `tech_field` 标签只警告（覆盖率问题）；有 `tech_field` 但缺主标签、多个主标签或超过 2 个 `tech_field` 直接报错；重跑会先删除该批成果的旧标签/抽取/画像再重建，避免主标签唯一索引冲突。`match_score` 表由迁移创建，匹配结果由 S-10 匹配引擎（`scripts/match/`）写入；`load_db.py` 只负责建表与基础数据导入。
