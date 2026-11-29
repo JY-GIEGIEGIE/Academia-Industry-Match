@@ -561,7 +561,19 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 }
 ```
 
-注意：未注册路由的默认 404 响应可能仍使用 FastAPI/Starlette 的 `detail` 格式，不应假定全部框架级错误均已统一。
+未注册的 API 路由同样使用统一错误响应格式。FastAPI/Starlette 的 HTTP 异常由 `starlette.exceptions.HTTPException` 处理器统一转换为 `code`、`message`、`data` 结构。
+
+例如，请求不存在的接口 `GET /api/v1/nonexistent-endpoint` 时，返回 HTTP 404：
+
+```json
+{
+  "code": 40401,
+  "message": "Not Found",
+  "data": null
+}
+```
+
+该处理器同时兼容业务代码通过 FastAPI `HTTPException` 抛出的异常，保留原有 HTTP 状态码及响应头。
 
 详细字段、参数及响应结构以项目 API 接口契约及 Swagger/OpenAPI 为准。
 
@@ -748,6 +760,7 @@ docker compose ps
 
 ## 12. 版本记录
 
-| 版本 | 变更内容 | 负责人 |
-|---|---|---|
-| v0.1.2（2026-11-28） | 补充 S-11 后端 API 运行与测试说明、跨平台命令；更新 Stage 3 真实 HTTP 冒烟结果为 37 PASS / 0 FAIL / 0 SKIP；确认 S-13 主匹配对双端查询与已有任务状态核查通过，保留 Mock 测试范围说明。 | 朱柔璇（BE1） |
+| 版本 | 变更内容                                                                                                                                                                | 负责人 |
+|---|---------------------------------------------------------------------------------------------------------------------------------------------------------------------|---|
+| v0.1.2（2026-11-28） | 补充 S-11 后端 API 运行与测试说明、跨平台命令；更新 Stage 3 真实 HTTP 冒烟结果为 37 PASS / 0 FAIL / 0 SKIP；确认 S-13 主匹配对双端查询与已有任务状态核查通过，保留 Mock 测试范围说明。                                         | 朱柔璇（BE1） |
+| v0.1.2（2026-11-29） | 修复：将 HTTP 异常处理器注册到 `starlette.exceptions.HTTPException`，统一未知 API 路由的 HTTP 404 响应格式为 `code=40401`、`message="Not Found"`、`data=null`；同步更新 API 契约测试与文档，保持现有业务异常处理行为不变。 | 朱柔璇（BE1） |

@@ -209,4 +209,8 @@ def test_unknown_endpoint_returns_404(client):
     response = client.get("/api/v1/nonexistent-endpoint")
 
     assert response.status_code == 404
-    assert response.json() == {"detail": "Not Found"}
+    assert response.json() == {
+        "code": 40401,
+        "message": "Not Found",
+        "data": None,
+    }
