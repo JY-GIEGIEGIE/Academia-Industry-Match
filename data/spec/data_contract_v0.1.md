@@ -261,7 +261,7 @@ pipeline_run 1 ── * dataset_manifest
 | `is_stale` | bool | 是 | 数据/模型变更后标记失效 |
 | `created_at` | datetime | 是 | |
 
-`risk` / `evidence` 的字段结构以本节下方为准；`docs/02-需求分析/数据API契约_v0.1.md` §6.4 提供响应示例与字段展开，两处必须同步变更。
+`risk` / `evidence` 的字段结构以本节下方为准；`docs/02-需求分析/数据API契约_v0.1.2.md` §6.4 提供响应示例与字段展开，两处必须同步变更。
 
 **`risk` 子结构**
 

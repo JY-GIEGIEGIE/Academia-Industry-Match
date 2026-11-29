@@ -1,6 +1,6 @@
 # 评测模板
 
-本目录存放 v0.1-thin 的空白标注模板与 v0.1 的冻结标注。v0.1 已由 S-09 完成人工首标、独立双标与裁决；标注口径见 `data/spec/eval_spec_v0.1.md`。
+本目录存放 v0.1-thin 的空白标注模板、v0.1 的冻结标注，以及 v0.1.1/v0.1.2 的版本化副本。v0.1 已由 S-09 完成人工首标、独立双标与裁决；标注口径见 `data/spec/eval_spec_v0.1.md`。
 
 > v0.1-thin 完整清洗集在本地 `data/processed/achievements_clean_v0.1-thin.jsonl`，仓库内可用 `data/samples/achievements_sample_v0.1-thin.jsonl` 的 20 条样例对照；v0.1 全量清洗集在组内交接包 `data/processed/achievements_clean_v0.1.jsonl`（300 条），不入库。
 
@@ -15,11 +15,6 @@
 | `pair_labels_v0.1-thin.csv` | 50 个（需求,成果）对；`relevance_grade` / `rationale` / `annotator` / `adjudication` 待填 |
 | `pair_labels_v0.1-thin.jsonl` | 同上的程序可读版本 |
 | `eval_templates_manifest_v0.1-thin.json` | 薄切片生成清单（数量、来源、输出路径） |
-| `retrieval_queries_v0.1.csv` | 20 条 v0.1 检索 query；`relevant_achievement_ids` / `relevance_grades` / `annotator` 待填 |
-| `retrieval_queries_v0.1.jsonl` | 同上的程序可读版本；`candidate_achievement_ids` 为数组 |
-| `pair_labels_v0.1.csv` | 50 个 v0.1（需求,成果）对；`relevance_grade` / `rationale` / `annotator` / `adjudication` 待填 |
-| `pair_labels_v0.1.jsonl` | 同上的程序可读版本 |
-| `eval_templates_manifest_v0.1.json` | v0.1 生成清单（300 成果 / 20 需求 / 20 query / 50 pair） |
 
 ### 全量 `v0.1`
 
@@ -35,9 +30,16 @@
 
 v0.1-thin 的标注字段仍为空；v0.1 已由 S-09 冻结。导入时用 `--dataset-version v0.1` 会自动读取全量标注，用 `v0.1-thin` 读薄切片。冻结哈希与双标/裁决结果见 `data/manifests/eval_annotation_summary_v0.1.md` 和 `data/manifests/eval_adjudication_v0.1.md`。
 
-### 数据交付 `v0.1.1`
+### 数据交付 `v0.1.1` / `v0.1.2`
 
-`retrieval_queries_v0.1.1.*`、`v0.1.2.*` 与 `pair_labels_v0.1.1.*`、`v0.1.2.*` 是 v0.1 冻结标注的版本化副本，只改 `dataset_version` 元数据；标注内容和候选集不变，不重新标注。
+| 文件 | 说明 |
+| --- | --- |
+| `retrieval_queries_v0.1.1.csv` / `.jsonl` | v0.1 冻结 query 的 v0.1.1 副本，只改 `dataset_version` 元数据 |
+| `retrieval_queries_v0.1.2.csv` / `.jsonl` | 同上，v0.1.2 副本 |
+| `pair_labels_v0.1.1.csv` / `.jsonl` | v0.1 冻结 pair 的 v0.1.1 副本，只改 `dataset_version` 元数据 |
+| `pair_labels_v0.1.2.csv` / `.jsonl` | 同上，v0.1.2 副本 |
+
+这些副本的标注内容和候选集不变，不重新标注；导入对应 `dataset_version` 时直接读取。
 
 ## 标注步骤
 

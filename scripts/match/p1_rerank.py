@@ -2,7 +2,7 @@
 """P1 LLM 精排：对 B2 匹配结果生成 risk / evidence / 自然语言理由（S-10，第二轮冲刺）。
 
 依据：
-  - docs/02-需求分析/数据API契约_v0.1.md §6.4（risk/evidence 结构）
+  - docs/02-需求分析/数据API契约_v0.1.2.md §6.4（risk/evidence 结构）
   - data/spec/data_contract_v0.1.md §4.10（match_score 字段）
 
 做什么：

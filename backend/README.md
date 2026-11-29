@@ -3,7 +3,7 @@
 > 项目：技术转化智能匹配与产学研对接系统（课题 7，G04）
 > 版本：v0.1.2
 > 日期：2026-11-28
-> 状态：核心 API 已实现；自动化测试通过；真实 HTTP 冒烟测试 37 PASS / 0 FAIL / 0 SKIP，S-13 主匹配对双端查询通过
+> 状态：核心 API 已实现；自动化测试通过；最新真实 HTTP 冒烟测试 176 PASS / 0 FAIL / 0 SKIP（Gate 1/Gate 2 证据，2026-11-28 至 11-29），S-13 主匹配对双端查询通过
 > 负责人：朱柔璇（BE1）
 
 ## 1. 项目概述
@@ -71,7 +71,7 @@ backend/
 
 - `requirements.txt`：Python 项目依赖。
 - `.env.example`：环境变量配置模板。
-- `docker-compose.yml`：PostgreSQL、Redis、API 和 Celery Worker 服务。
+- `docker-compose.yml`：PostgreSQL、Redis、API、Celery Worker 与 web（Nginx 前端）服务。
 - `migrations/0005_match_dispatch.sql`：匹配任务投递记录表。
 - `migrations/0006_reranker_scores.sql`：S-16 双分数列与 reranker 索引。
 - `tests/`：自动化测试及集成冒烟测试。
@@ -149,7 +149,7 @@ CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/1
 
 ### 3.3 启动 Docker 服务
 
-使用项目提供的 Docker Compose 配置启动 PostgreSQL、Redis、API 和 Celery Worker：
+使用项目提供的 Docker Compose 配置启动 PostgreSQL、Redis、API、Celery Worker 与 web：
 
 ```bash
 docker compose up -d --build
@@ -177,6 +177,7 @@ Docker Compose 中：
 - `redis` 提供消息代理及结果存储。
 - `api` 运行 FastAPI。
 - `worker` 负责执行 Celery 匹配任务。
+- `web` 通过 Nginx 托管前端构建产物，将 `/api` 反向代理到 `api:8000`，宿主机默认端口为 `8080`。
 
 现有 Compose 配置通过 `DEV_DB_NAME` 指定开发数据库，通过服务名 `db` 和 `redis` 连接容器内部服务。
 
@@ -659,18 +660,16 @@ Windows PowerShell：
 
 脚本通过 `httpx` 发送真实 HTTP 请求，验证认证、业务数据、匹配关系、合作意向及已有匹配任务状态。
 
-最近一次真实 HTTP 验证结果（2026-11-28；使用已有 `run_id` 核查任务状态）：
+最近一次完整真实 HTTP 验证结果（2026-11-28 至 11-29，Gate 1/Gate 2 证据采集；代码基线 `main b42fd04`）：
 
 | 指标 | 结果 |
 |---|---:|
-| 冒烟测试检查数 | 37 |
-| 通过 | 37 |
+| 冒烟测试检查数 | 176 |
+| 通过 | 176 |
 | 失败 | 0 |
 | 跳过 | 0 |
 
-详细测试过程与结果见：
-
-`docs/09-项目管理/S-11_后端API集成冒烟测试报告_2026-11-28.md`
+完整输出见 `docs/09-项目管理/证据/gate2/smoke_test_s11.txt`，证据索引见 `docs/09-项目管理/证据/gate2/README.md`。早期 S-11 只读冒烟 37 项的历史记录见 `docs/09-项目管理/S-11_后端API集成冒烟测试报告_2026-11-28.md`。
 
 ## 9. 常见问题
 
@@ -726,14 +725,13 @@ docker compose ps
 
 ## 10. 当前测试范围与限制
 
-当前 S-11 核心 API 已实现，Mock 自动化测试通过；真实只读 HTTP 冒烟测试 **37 项通过、0 项失败、0 项跳过**。S-13 主匹配对双端可见性及详情验证通过，已有 Celery 匹配任务状态查询也通过。该结果证明现有接口及业务数据查询符合本次冒烟验收范围，不代表已完成新发布触发的全链路或故障注入验收。
+当前 S-11 核心 API 已实现，Mock 自动化测试通过；最新真实只读 HTTP 冒烟测试 **176 项通过、0 项失败、0 项跳过**，覆盖认证、成果/需求/标签查询、双向匹配、合作意向与联系方式、已有 Celery 任务状态。Gate 1/Gate 2 证据另行覆盖真实发布 → Celery 匹配 → 双端推荐 → 意向确认的完整链路，以及 API/worker/web 重启后的状态持久化。
 
-尚未在本次真实冒烟测试中覆盖：
+尚未覆盖：
 
-- 新发布操作触发的完整 Celery 执行链。
-- Redis 实际断连后的恢复流程。
+- Redis 实际断连后的故障注入与恢复流程。
 - 并发任务投递及重复执行保护。
-- 新合作意向创建、确认与拒绝的真实写入流程。
+- 更大数据量下的性能与稳定性。
 
 其中部分业务逻辑已有单元或模拟 API 测试覆盖。真实故障注入及并发场景可在后续系统集成验收中补充。
 
@@ -742,7 +740,8 @@ docker compose ps
 - `data/spec/data_contract_v0.1.md`：数据契约。
 - `data/spec/taxonomy_v0.1.md`：技术分类体系。
 - `docs/02-需求分析/数据API契约_v0.1.2.md`：详细端点与数据结构说明。
-- `docs/09-项目管理/S-11_后端API集成冒烟测试报告_2026-11-28.md`：真实 API 集成测试结果。
+- `docs/09-项目管理/S-11_后端API集成冒烟测试报告_2026-11-28.md`：早期只读真实 API 集成测试记录。
+- `docs/09-项目管理/证据/gate2/README.md`：Gate 1/Gate 2 证据索引（176 项冒烟、双端一致性、持久化与隐私检查）。
 - `.env.example`：本地环境配置模板。
 - `docker-compose.yml`：服务部署及运行配置。
 
