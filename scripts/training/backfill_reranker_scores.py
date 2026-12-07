@@ -48,13 +48,11 @@ def _resolve_dsn(explicit: str | None) -> str:
     dsn = explicit or os.getenv("DATABASE_URL", "").strip()
     if not dsn:
         raise SystemExit("DATABASE_URL 未设置；请传 --dsn 或在 .env 配置")
-    database = urlparse(dsn).path.lstrip("/")
+    # assert_writable_db 同时负责「库名缺失」与「只读保护库」两种拒绝。
     try:
         assert_writable_db(dsn)
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from None
-    if not database:
-        raise SystemExit("DATABASE_URL 缺少数据库名")
     return dsn
 
 

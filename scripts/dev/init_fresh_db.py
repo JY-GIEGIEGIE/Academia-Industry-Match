@@ -92,7 +92,8 @@ def main() -> int:
     parser.add_argument("--full", action="store_true",
                         help="also import the v0.1.2 dataset; fails loudly when data is absent")
     parser.add_argument("--allow-non-dev", action="store_true",
-                        help="allow a database name that is not a development database")
+                        help="deprecated: any name outside READONLY_PROTECTED_DBS is "
+                             "allowed now; this flag cannot override the protected list")
     args = parser.parse_args()
 
     env = load_env()
@@ -134,7 +135,7 @@ def main() -> int:
     print(f"\n[1/{total}] 数据库")
     create_database(
         dsn,
-        args.db_name,
+        target_db,
         recreate=False,
         allow_non_dev=args.allow_non_dev,
     )

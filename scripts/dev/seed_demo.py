@@ -181,7 +181,7 @@ def main() -> int:
         action="store_true",
         help="dev-only rollback: delete match_score for the two objects and intent for the pair",
     )
-    parser.add_argument("--allow-non-dev", action="store_true", help="allow a database outside s2_mvp_*")
+    parser.add_argument("--allow-non-dev", action="store_true", help="deprecated: any name outside READONLY_PROTECTED_DBS is allowed now; this flag cannot override the protected list")
     args = parser.parse_args()
     if args.unbind and not (args.achievement_id or args.demand_id):
         parser.error("--unbind requires --achievement-id and/or --demand-id")

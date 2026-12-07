@@ -73,3 +73,20 @@ def test_describe_protection_lists_defaults(monkeypatch):
     text = describe_protection()
     assert text.startswith("readonly protected dbs: ")
     assert DEFAULT_PROTECTED_DBS[0] in text
+
+
+def test_libpq_dsn_variants_cannot_bypass_the_guard(monkeypatch):
+    """A URL-path-only check is bypassable; libpq resolves these to the protected db."""
+    monkeypatch.delenv("READONLY_PROTECTED_DBS", raising=False)
+    variants = [
+        # ?dbname= overrides the path
+        "postgresql://aim:pw@db:5432/postgres?dbname=s08_v012_20261123",
+        # keyword/value DSN has no URL path at all
+        "host=db port=5432 user=aim dbname=s08_v012_20261123",
+        # percent-encoded database name
+        "postgresql://aim:pw@db:5432/%73%30%38_v012_20261123",
+    ]
+    for dsn in variants:
+        assert database_name(dsn) == "s08_v012_20261123", dsn
+        with pytest.raises(RuntimeError):
+            assert_writable_db(dsn)

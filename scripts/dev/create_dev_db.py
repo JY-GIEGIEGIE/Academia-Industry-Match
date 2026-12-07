@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -109,6 +110,12 @@ def preflight_hashes(paths: dict[str, Path], zip_path: Path | None) -> dict:
 def create_database(dsn: str, db_name: str, recreate: bool, allow_non_dev: bool = False) -> None:
     import psycopg  # lazy import: tests can import this module without DB deps
 
+    # 库名会被拼进 CREATE/DROP DATABASE 的 DDL，必须先限制字符集。
+    if not re.fullmatch(r"[A-Za-z0-9_]+", db_name):
+        raise SystemExit(
+            f"refusing database name with unexpected characters: {db_name!r} "
+            "(only letters, digits and underscore are allowed)"
+        )
     if recreate and db_name in protected_databases():
         raise SystemExit(
             f"refusing to drop read-only protected database: {db_name}"
@@ -151,7 +158,7 @@ def main() -> int:
     parser.add_argument("--dsn", default=None, help="full DSN override; database name is read from it")
     parser.add_argument("--recreate", action="store_true", help="drop and recreate the target database")
     parser.add_argument("--skip-load", action="store_true", help="only create the database")
-    parser.add_argument("--allow-non-dev", action="store_true", help="allow a database outside s2_mvp_*")
+    parser.add_argument("--allow-non-dev", action="store_true", help="deprecated: any name outside READONLY_PROTECTED_DBS is allowed now; this flag cannot override the protected list")
     parser.add_argument("--zip", type=Path, default=None, help="optional handoff zip for hash verification")
     args = parser.parse_args()
 

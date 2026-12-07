@@ -190,7 +190,7 @@ def main() -> int:
                 failures.append("match_feedback: table missing")
 
             expected_indexes = {
-                "ix_match_feedback_match",
+                "ix_match_feedback_user",
                 "ix_match_feedback_rating",
                 "ix_achievement_review_queue",
                 "ix_pipeline_run_status_started",
@@ -230,6 +230,53 @@ def main() -> int:
             print(f"  {'source allows user':24} {'OK' if source_ok else 'FAIL':>5}")
             if not source_ok:
                 failures.append("achievement.source: user_manual/user_pdf is not allowed")
+
+            admin_count = one("SELECT count(*) FROM app_user WHERE role = 'admin'")
+            print(f"  {'admin account':24} {admin_count:>5} {'OK' if admin_count >= 1 else 'FAIL'}")
+            if admin_count < 1:
+                failures.append("app_user: no admin account")
+
+            fk_defs = [
+                row[0] or "" for row in conn.execute(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conrelid = 'app_user'::regclass AND contype = 'f' "
+                    "AND pg_get_constraintdef(oid) LIKE '%enterprise%'"
+                ).fetchall()
+            ]
+            fk_ok = any("SET NULL" in definition for definition in fk_defs)
+            print(f"  {'enterprise fk':24} {'OK' if fk_ok else 'FAIL':>5}")
+            if not fk_ok:
+                failures.append("app_user.enterprise_id: ON DELETE SET NULL missing")
+
+            if has_feedback:
+                unique_defs = [
+                    row[0] or "" for row in conn.execute(
+                        "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                        "WHERE conrelid = 'match_feedback'::regclass AND contype = 'u'"
+                    ).fetchall()
+                ]
+                unique_ok = any(
+                    "match_id" in definition and "user_id" in definition
+                    for definition in unique_defs
+                )
+                print(f"  {'feedback unique':24} {'OK' if unique_ok else 'FAIL':>5}")
+                if not unique_ok:
+                    failures.append("match_feedback: unique (match_id, user_id) missing")
+
+                rating_defs = [
+                    row[0] or "" for row in conn.execute(
+                        "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                        "WHERE conrelid = 'match_feedback'::regclass AND contype = 'c' "
+                        "AND pg_get_constraintdef(oid) LIKE '%rating%'"
+                    ).fetchall()
+                ]
+                rating_ok = any(
+                    "'useful'" in definition and "'irrelevant'" in definition
+                    for definition in rating_defs
+                )
+                print(f"  {'rating enum':24} {'OK' if rating_ok else 'FAIL':>5}")
+                if not rating_ok:
+                    failures.append("match_feedback: rating enum incomplete")
 
         has_publisher_a = bool(
             conn.execute(

@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """接口压测：延迟分位数与错误率。
 
-只读端点跑多档并发，写端点低并发；结果同时输出 JSON 与文本，供《系统测试报告》引用。
+只读端点跑多档并发；写端点默认不跑，必须显式开启，因为 `POST /intents` 会落库。
+结果同时输出 JSON 与文本，供《系统测试报告》引用。
 超时（默认 10 秒）与 5xx 计入错误率；4xx 视为业务响应（例如重复创建意向），单独统计。
 
 用法：
-    # 冒烟：低并发、3 秒，用于 CI 或改动后快速自查
+    # 冒烟：低并发、3 秒，用于 CI 或改动后快速自查（只读，安全）
     python tests/perf_benchmark.py --base-url http://127.0.0.1:18001 --smoke
 
-    # 正式：三档并发、每档 60 秒，写端点并发 5、30 秒
+    # 正式：三档并发、每档 60 秒，只读端点
     python tests/perf_benchmark.py --base-url http://127.0.0.1:18001 \
         --concurrency 10,50,100 --duration 60 \
-        --write-concurrency 5 --write-duration 30 \
         --json-out docs/09-项目管理/证据/perf_benchmark.json
 
-写端点会落库，务必指向压测库（初始化脚本建出的 s2_perf_*），不要打演示库。
+    # 含写端点：必须指向压测库（初始化脚本建出的 s2_perf_*），不要打演示库
+    python tests/perf_benchmark.py --base-url http://127.0.0.1:18002 \
+        --with-write --write-concurrency 5 --write-duration 30
 """
 
 from __future__ import annotations
@@ -209,7 +211,7 @@ async def main_async(args: argparse.Namespace) -> int:
                 )
             )
 
-    if not args.read_only:
+    if args.with_write:
         name, request = build_write_endpoint(
             base_url, token, args.demand, args.achievement
         )
@@ -232,7 +234,7 @@ async def main_async(args: argparse.Namespace) -> int:
         header = (
             f"base_url: {base_url}\n"
             f"generated_at: {datetime.now(UTC).isoformat()}\n"
-            f"read_only: {args.read_only}\n\n"
+            f"write_endpoints: {args.with_write}\n\n"
         )
         text_path.write_text(header + report + "\n", encoding="utf-8")
         print(f"\n文本报告已写入 {text_path}")
@@ -241,7 +243,7 @@ async def main_async(args: argparse.Namespace) -> int:
         payload = {
             "base_url": base_url,
             "generated_at": datetime.now(UTC).isoformat(),
-            "read_only": args.read_only,
+            "write_endpoints": args.with_write,
             "runs": runs,
         }
         out = Path(args.json_out)
@@ -273,8 +275,8 @@ def main() -> int:
     parser.add_argument("--write-duration", type=float, default=30.0)
     parser.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT,
                         help="per-request timeout; timeouts count as errors")
-    parser.add_argument("--read-only", action="store_true",
-                        help="skip the write endpoint (safe against the demo database)")
+    parser.add_argument("--with-write", action="store_true",
+                        help="also exercise intent creation; only point this at a perf database")
     parser.add_argument("--max-error-rate", type=float, default=0.01,
                         help="exit 1 when any run exceeds this rate")
     parser.add_argument("--smoke", action="store_true",

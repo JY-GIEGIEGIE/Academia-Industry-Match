@@ -2145,6 +2145,19 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
     args = parse_args()
 
+    # 写入保护：迁移和导入都算写入，只读保护库一律拒绝。
+    if str(PROJECT_ROOT) not in sys.path:
+        sys.path.insert(0, str(PROJECT_ROOT))
+    from backend.db_guard import assert_writable_db
+
+    guard_dsn = args.dsn or os.environ.get("DATABASE_URL")
+    if guard_dsn:
+        try:
+            assert_writable_db(guard_dsn)
+        except RuntimeError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
+
     if args.migrate_only:
         # Migration must work on a fresh clone with no data files present,
         # so run it before any JSONL is read.
