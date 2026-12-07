@@ -52,6 +52,8 @@ def main() -> int:
                         help="require this demand to have no publisher/published_at")
     parser.add_argument("--require-dispatch", action="store_true",
                         help="require the match_dispatch table and its expected columns")
+    parser.add_argument("--expect-v1", action="store_true",
+                        help="require the 0007 v1.0.0 columns, table, indexes and enums")
     args = parser.parse_args()
     if args.require_binding and args.require_unbound:
         parser.error("--require-binding and --require-unbound are mutually exclusive")
@@ -152,6 +154,82 @@ def main() -> int:
             print(f"  {'match_dispatch':24} {'n/a':>5} (table missing)")
             if args.require_dispatch:
                 failures.append("match_dispatch: table missing")
+
+        if args.expect_v1:
+            print("\nv1.0.0 底座（0007）")
+            required_columns = {
+                "app_user": {
+                    "organization", "enterprise_id", "contact_email",
+                    "contact_phone", "is_demo",
+                },
+                "achievement": {"reviewed_by", "reviewed_at", "review_note"},
+                "intent": {"note", "closed_at"},
+            }
+            for table, expected_cols in required_columns.items():
+                existing_cols = {
+                    row[0] for row in conn.execute(
+                        "SELECT column_name FROM information_schema.columns "
+                        "WHERE table_schema = 'public' AND table_name = %s",
+                        (table,),
+                    ).fetchall()
+                }
+                missing_cols = sorted(expected_cols - existing_cols)
+                if missing_cols:
+                    print(f"  {table + ' cols':24} FAIL (missing: {', '.join(missing_cols)})")
+                    failures.append(f"{table}: missing columns {', '.join(missing_cols)}")
+                else:
+                    print(f"  {table + ' cols':24} {len(expected_cols):>5} OK")
+
+            has_feedback = bool(
+                conn.execute(
+                    "SELECT to_regclass('public.match_feedback') IS NOT NULL"
+                ).fetchone()[0]
+            )
+            print(f"  {'match_feedback':24} {'OK' if has_feedback else 'FAIL':>5}")
+            if not has_feedback:
+                failures.append("match_feedback: table missing")
+
+            expected_indexes = {
+                "ix_match_feedback_match",
+                "ix_match_feedback_rating",
+                "ix_achievement_review_queue",
+                "ix_pipeline_run_status_started",
+            }
+            actual_indexes = {
+                row[0] for row in conn.execute(
+                    "SELECT indexname FROM pg_indexes WHERE schemaname = 'public'"
+                ).fetchall()
+            }
+            missing_indexes = sorted(expected_indexes - actual_indexes)
+            if missing_indexes:
+                print(f"  {'v1 indexes':24} FAIL (missing: {', '.join(missing_indexes)})")
+                failures.append(f"indexes missing: {', '.join(missing_indexes)}")
+            else:
+                print(f"  {'v1 indexes':24} {len(expected_indexes):>5} OK")
+
+            role_defs = [
+                row[0] or "" for row in conn.execute(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conrelid = 'app_user'::regclass AND contype = 'c' "
+                    "AND pg_get_constraintdef(oid) LIKE '%role%'"
+                ).fetchall()
+            ]
+            role_ok = any("'admin'" in definition for definition in role_defs)
+            print(f"  {'role allows admin':24} {'OK' if role_ok else 'FAIL':>5}")
+            if not role_ok:
+                failures.append("app_user.role: admin is not allowed")
+
+            source_defs = [
+                row[0] or "" for row in conn.execute(
+                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                    "WHERE conrelid = 'achievement'::regclass AND contype = 'c' "
+                    "AND pg_get_constraintdef(oid) LIKE '%source%'"
+                ).fetchall()
+            ]
+            source_ok = any("'user_manual'" in definition for definition in source_defs)
+            print(f"  {'source allows user':24} {'OK' if source_ok else 'FAIL':>5}")
+            if not source_ok:
+                failures.append("achievement.source: user_manual/user_pdf is not allowed")
 
         has_publisher_a = bool(
             conn.execute(
