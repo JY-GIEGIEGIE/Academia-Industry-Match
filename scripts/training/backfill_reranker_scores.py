@@ -26,6 +26,7 @@ for extra in (str(ROOT), str(ROOT / "scripts" / "data")):
     if extra not in sys.path:
         sys.path.insert(0, extra)
 
+from backend.db_guard import assert_writable_db
 from backend.services.reranker import (
     RERANKER_MODEL_NAME,
     RERANKER_VERSION,
@@ -48,10 +49,12 @@ def _resolve_dsn(explicit: str | None) -> str:
     if not dsn:
         raise SystemExit("DATABASE_URL 未设置；请传 --dsn 或在 .env 配置")
     database = urlparse(dsn).path.lstrip("/")
-    if not database.startswith("s2_mvp_"):
-        raise SystemExit(
-            f"只允许 s2_mvp_* 开发库，当前数据库：{database or '<unknown>'}"
-        )
+    try:
+        assert_writable_db(dsn)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from None
+    if not database:
+        raise SystemExit("DATABASE_URL 缺少数据库名")
     return dsn
 
 

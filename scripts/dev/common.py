@@ -96,14 +96,19 @@ def redact_dsn(dsn: str) -> str:
 
 
 def ensure_dev_db(db_name: str, allow_non_dev: bool = False) -> None:
-    """Refuse to write into a read-only protected database."""
-    if allow_non_dev:
-        return
+    """Refuse to write into a read-only protected database.
+
+    The protected list always wins — no flag can write into it. `allow_non_dev`
+    is kept for callers written against the old prefix rule; the blacklist now
+    allows any non-protected name by default, so the flag no longer changes the
+    outcome.
+    """
+    del allow_non_dev
     protected = protected_databases()
     if db_name in protected:
         raise SystemExit(
             f"refusing to write read-only protected database: {db_name} "
-            f"(protected: {', '.join(protected)}; pass --allow-non-dev to override)"
+            f"(protected: {', '.join(protected)})"
         )
 
 

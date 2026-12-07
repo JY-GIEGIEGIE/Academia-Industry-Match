@@ -92,11 +92,11 @@ class DevDbGuardTests(unittest.TestCase):
     def test_dev_database_is_allowed(self) -> None:
         self.assertIsNone(common.ensure_dev_db("s2_mvp_20261125"))
 
-    def test_explicit_override(self) -> None:
+    def test_allow_non_dev_does_not_bypass_protection(self) -> None:
+        # allow_non_dev 是旧前缀规则的参数，只影响命名限制，不能越过保护名单。
         with mock.patch.dict("os.environ", {"READONLY_PROTECTED_DBS": ""}):
-            self.assertIsNone(
+            with self.assertRaises(SystemExit):
                 common.ensure_dev_db("s08_v012_20261123", allow_non_dev=True)
-            )
 
 
 class PreflightTests(unittest.TestCase):

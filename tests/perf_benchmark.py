@@ -111,7 +111,6 @@ def build_endpoints(
     base_url: str,
     token: str,
     demand_id: str,
-    achievement_id: str,
     user: str,
     password: str,
 ) -> list[tuple[str, Callable[[httpx.AsyncClient], Any]]]:
@@ -165,20 +164,20 @@ def build_write_endpoint(
     )
 
 
-def print_report(runs: list[dict[str, Any]]) -> None:
+def render_report(runs: list[dict[str, Any]]) -> str:
     header = (
         f"{'endpoint':22}{'conc':>5}{'total':>8}{'ok':>7}{'4xx':>6}"
         f"{'5xx':>5}{'tout':>6}{'p50':>9}{'p95':>9}{'p99':>9}{'err':>8}"
     )
-    print("\n" + header)
-    print("-" * len(header))
+    lines = [header, "-" * len(header)]
     for run in runs:
-        print(
+        lines.append(
             f"{run['endpoint']:22}{run['concurrency']:>5}{run['total']:>8}"
             f"{run['ok']:>7}{run['client_error']:>6}{run['server_error']:>5}"
             f"{run['timeout']:>6}{run['p50_ms']:>9.1f}{run['p95_ms']:>9.1f}"
             f"{run['p99_ms']:>9.1f}{run['error_rate'] * 100:>7.2f}%"
         )
+    return "\n".join(lines)
 
 
 async def main_async(args: argparse.Namespace) -> int:
@@ -194,7 +193,7 @@ async def main_async(args: argparse.Namespace) -> int:
             return 2
 
     endpoints = build_endpoints(
-        base_url, token, args.demand, args.achievement, args.user, args.password
+        base_url, token, args.demand, args.user, args.password
     )
     runs: list[dict[str, Any]] = []
     for name, request in endpoints:
@@ -225,7 +224,18 @@ async def main_async(args: argparse.Namespace) -> int:
             )
         )
 
-    print_report(runs)
+    report = render_report(runs)
+    print("\n" + report)
+    if args.text_out:
+        text_path = Path(args.text_out)
+        text_path.parent.mkdir(parents=True, exist_ok=True)
+        header = (
+            f"base_url: {base_url}\n"
+            f"generated_at: {datetime.now(UTC).isoformat()}\n"
+            f"read_only: {args.read_only}\n\n"
+        )
+        text_path.write_text(header + report + "\n", encoding="utf-8")
+        print(f"\n文本报告已写入 {text_path}")
 
     if args.json_out:
         payload = {
@@ -270,6 +280,8 @@ def main() -> int:
     parser.add_argument("--smoke", action="store_true",
                         help="2 workers, 3 seconds, no verdict on performance")
     parser.add_argument("--json-out", default=None)
+    parser.add_argument("--text-out", default=None,
+                        help="write the same table to a text file for the report")
     args = parser.parse_args()
 
     if args.smoke:

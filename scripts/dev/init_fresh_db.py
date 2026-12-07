@@ -21,6 +21,7 @@ for _p in (str(PROJECT_ROOT), str(_DATA_SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from backend.db_guard import database_name, describe_protection  # noqa: E402
 from scripts.data.load_db import Database, apply_migrations  # noqa: E402
 from scripts.dev.common import (  # noqa: E402
     DEFAULT_DB_NAME,
@@ -97,8 +98,16 @@ def main() -> int:
     )
     dsn = args.dsn or dsn_for_db(args.db_name, env)
 
-    ensure_dev_db(args.db_name, args.allow_non_dev)
+    # 以 DSN 里的库名为准：--db-name 只用于拼默认 DSN，实际写入的是 DSN 指向的库。
+    target_db = database_name(dsn)
+    if target_db != args.db_name:
+        print(
+            f"note: --db-name={args.db_name} differs from the DSN database "
+            f"{target_db}; using the DSN"
+        )
+    ensure_dev_db(target_db, args.allow_non_dev)
     print(f"target: {redact_dsn(dsn)}")
+    print(describe_protection())
 
     # 全量档先确认数据在场，再动手：缺数据时库里不留任何半成品。
     if args.full:

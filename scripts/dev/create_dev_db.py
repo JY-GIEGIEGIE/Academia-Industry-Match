@@ -18,6 +18,7 @@ try:  # direct script execution: python scripts/dev/create_dev_db.py
         dsn_target,
         ensure_dev_db,
         load_env,
+        protected_databases,
         redact_dsn,
     )
 except ModuleNotFoundError:  # module execution: python -m scripts.dev.create_dev_db
@@ -29,6 +30,7 @@ except ModuleNotFoundError:  # module execution: python -m scripts.dev.create_de
         dsn_target,
         ensure_dev_db,
         load_env,
+        protected_databases,
         redact_dsn,
     )
 
@@ -107,10 +109,9 @@ def preflight_hashes(paths: dict[str, Path], zip_path: Path | None) -> dict:
 def create_database(dsn: str, db_name: str, recreate: bool, allow_non_dev: bool = False) -> None:
     import psycopg  # lazy import: tests can import this module without DB deps
 
-    if recreate and not allow_non_dev and not db_name.startswith("s2_mvp_"):
+    if recreate and db_name in protected_databases():
         raise SystemExit(
-            f"refusing to drop non-development database: {db_name} "
-            "(only s2_mvp_* may be recreated)"
+            f"refusing to drop read-only protected database: {db_name}"
         )
     target = dsn_target(dsn)
     admin = psycopg.connect(
