@@ -40,7 +40,7 @@ TAG_DIMENSION_COUNTS = {
 }
 EXPECTED_NEEDS_REVIEW = 61
 EXPECTED_PRIMARY_TECH_FIELDS = 300
-EXPECTED_USERS = 2
+EXPECTED_USERS = 3  # research_demo / enterprise_demo / admin_demo
 
 
 def load_env(path: Path | None = None) -> dict[str, str]:

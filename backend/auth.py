@@ -48,7 +48,7 @@ security = HTTPBearer(auto_error=False)
 class UserResponse(BaseModel):
     user_id: str
     username: str
-    role: Literal["researcher", "enterprise"]
+    role: Literal["researcher", "enterprise", "admin"]
     display_name: str
 
 

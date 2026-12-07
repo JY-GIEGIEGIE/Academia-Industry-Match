@@ -42,6 +42,13 @@ ACCOUNTS = (
         "role": "enterprise",
         "display_name": "企业演示用户",
     },
+    {
+        # 第三轮：管理员演示号。联系方式留空，与种子账号口径一致。
+        "user_id": "user_admin_demo",
+        "username": "admin_demo",
+        "role": "admin",
+        "display_name": "平台管理员",
+    },
 )
 
 
@@ -61,14 +68,16 @@ def upsert_account(conn: psycopg.Connection, account: dict[str, str], password: 
     ).fetchone()
     if existing is None:
         conn.execute(
-            "INSERT INTO app_user (user_id, username, password_hash, role, display_name) "
-            "VALUES (%s, %s, %s, %s, %s)",
+            "INSERT INTO app_user "
+            "(user_id, username, password_hash, role, display_name, is_demo) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
             (
                 account["user_id"],
                 account["username"],
                 hash_password(password),
                 account["role"],
                 account["display_name"],
+                True,
             ),
         )
         print(f"created account: {account['username']} ({account['role']})")
@@ -79,8 +88,15 @@ def upsert_account(conn: psycopg.Connection, account: dict[str, str], password: 
             (hash_password(password), account["user_id"]),
         )
     conn.execute(
-        "UPDATE app_user SET username = %s, role = %s, display_name = %s WHERE user_id = %s",
-        (account["username"], account["role"], account["display_name"], account["user_id"]),
+        "UPDATE app_user SET username = %s, role = %s, display_name = %s, is_demo = %s "
+        "WHERE user_id = %s",
+        (
+            account["username"],
+            account["role"],
+            account["display_name"],
+            True,
+            account["user_id"],
+        ),
     )
     print(f"updated account: {account['username']} ({account['role']})")
 
