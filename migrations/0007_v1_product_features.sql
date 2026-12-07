@@ -79,6 +79,14 @@ ALTER TABLE achievement
     ADD CONSTRAINT achievement_source_check
     CHECK (source IN ('openalex', 'arxiv', 'cnipa', 'user_manual', 'user_pdf'));
 
+-- 0001 把年份写死在 2000–2026，2027 年起用户新建成果会直接撞约束。
+-- 放宽到 1900–2100：够用且不需要每年改迁移。
+ALTER TABLE achievement
+    DROP CONSTRAINT IF EXISTS achievement_publication_year_check;
+ALTER TABLE achievement
+    ADD CONSTRAINT achievement_publication_year_check
+    CHECK (publication_year BETWEEN 1900 AND 2100);
+
 -- ---------------------------------------------------------------------------
 -- intent：附言与主动关闭（status 枚举已含 closed，无需改动）
 -- ---------------------------------------------------------------------------

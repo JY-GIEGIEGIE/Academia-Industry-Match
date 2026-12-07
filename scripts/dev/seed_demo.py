@@ -147,6 +147,22 @@ def reset_derived(conn: psycopg.Connection, achievement_id: str, demand_id: str)
     This is a development-only rollback helper. It intentionally does not cancel
     an in-flight worker; prefer restoring the pre-Gate-1 database snapshot.
     """
+    # match_feedback 随 match_score 级联删除。先数出来再删，别让反馈「悄悄少了几条」。
+    has_feedback = bool(
+        conn.execute(
+            "SELECT to_regclass('public.match_feedback') IS NOT NULL"
+        ).fetchone()[0]
+    )
+    feedback = 0
+    if has_feedback:
+        feedback = int(
+            conn.execute(
+                "SELECT count(*) FROM match_feedback f "
+                "JOIN match_score m ON m.match_id = f.match_id "
+                "WHERE m.achievement_id = %s OR m.demand_id = %s",
+                (achievement_id, demand_id),
+            ).fetchone()[0]
+        )
     matches = conn.execute(
         "DELETE FROM match_score WHERE achievement_id = %s OR demand_id = %s",
         (achievement_id, demand_id),
@@ -155,9 +171,10 @@ def reset_derived(conn: psycopg.Connection, achievement_id: str, demand_id: str)
         "DELETE FROM intent WHERE achievement_id = %s AND demand_id = %s",
         (achievement_id, demand_id),
     ).rowcount
+    suffix = f", match_feedback={feedback}（随 match_score 级联删除）" if feedback else ""
     print(
         f"reset derived state for {achievement_id} + {demand_id}: "
-        f"match_score={matches}, intent={intents}"
+        f"match_score={matches}, intent={intents}{suffix}"
     )
 
 
