@@ -231,10 +231,11 @@ def main() -> int:
             if not source_ok:
                 failures.append("achievement.source: user_manual/user_pdf is not allowed")
 
-            admin_count = one("SELECT count(*) FROM app_user WHERE role = 'admin'")
-            print(f"  {'admin account':24} {admin_count:>5} {'OK' if admin_count >= 1 else 'FAIL'}")
-            if admin_count < 1:
-                failures.append("app_user: no admin account")
+            if not args.skip_users:
+                admin_count = one("SELECT count(*) FROM app_user WHERE role = 'admin'")
+                print(f"  {'admin account':24} {admin_count:>5} {'OK' if admin_count >= 1 else 'FAIL'}")
+                if admin_count < 1:
+                    failures.append("app_user: no admin account")
 
             fk_defs = [
                 row[0] or "" for row in conn.execute(

@@ -225,8 +225,11 @@ def main() -> int:
         [
             sys.executable,
             str(PROJECT_ROOT / "scripts" / "dev" / "check_dev_db.py"),
-            "--db-name", db_name,
+            # 传 DSN 而不是库名：容器内的库名默认解析不到 db 主机
+            "--dsn", dsn,
             "--expect-v1",
+            # 账号由下一步的 seed_demo 建，这一步还没跑
+            "--skip-users",
         ],
         check=False,
         cwd=PROJECT_ROOT,
