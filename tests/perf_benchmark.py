@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import statistics
 import sys
 import time
@@ -31,7 +32,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Callable
 
-import httpx
+try:
+    import httpx
+except ImportError:  # 纯函数（percentile / render_report）及其单测不需要它
+    httpx = None  # type: ignore[assignment]
 
 DEFAULT_DEMAND = "dem_005"
 DEFAULT_ACHIEVEMENT = "ach_openalex_W4200428349"
@@ -45,8 +49,8 @@ def percentile(values: list[float], ratio: float) -> float:
     if not values:
         return 0.0
     ordered = sorted(values)
-    index = min(len(ordered) - 1, max(0, int(round(ratio * len(ordered) + 0.5)) - 1))
-    return ordered[index]
+    rank = math.ceil(ratio * len(ordered))
+    return ordered[min(len(ordered) - 1, max(0, rank - 1))]
 
 
 async def run_load(
@@ -70,6 +74,8 @@ async def run_load(
                     response = await request(client)
                 except (httpx.TimeoutException, httpx.TransportError):
                     counters["timeout"] += 1
+                    # 超时也要计入延迟，否则全超时的档会报出 p50=0ms 这种误导数字
+                    latencies.append((time.perf_counter() - started) * 1000)
                     continue
                 latencies.append((time.perf_counter() - started) * 1000)
                 if response.status_code >= 500:
@@ -183,6 +189,9 @@ def render_report(runs: list[dict[str, Any]]) -> str:
 
 
 async def main_async(args: argparse.Namespace) -> int:
+    if httpx is None:
+        print("需要 httpx 才能压测（pip install httpx）", file=sys.stderr)
+        return 2
     base_url = args.base_url.rstrip("/")
     concurrency_levels = [int(value) for value in args.concurrency.split(",") if value.strip()]
     timeout = float(args.timeout)

@@ -14,7 +14,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.db_guard import protected_databases  # noqa: E402  (needs sys.path first)
+from backend.db_guard import database_name, protected_databases  # noqa: E402  (needs sys.path first)
 
 DEFAULT_DB_NAME = "s2_mvp_20261125"
 EMBEDDING_MODEL_VERSION = "qwen3.7-text-embedding-flash-1024-v1"
@@ -81,7 +81,8 @@ def dsn_target(dsn: str) -> dict[str, str | int | None]:
         "port": parsed.port,
         "user": parsed.username,
         "password": parsed.password,
-        "dbname": parsed.path.lstrip("/"),
+        # 库名走 db_guard 的解析（libpq 语义），否则 ?dbname= 与 keyword/value 形式会绕过保护
+        "dbname": database_name(dsn),
     }
 
 

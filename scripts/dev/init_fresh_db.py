@@ -65,6 +65,9 @@ def import_full_data(dsn: str) -> None:
         str(_DATA_SCRIPT_DIR / "load_db.py"),
         "--dsn", dsn,
         "--dataset-version", DATASET_VERSION,
+        # 不传的话，loader 的默认值是 v0.1 的报告与清单，会被 v0.1.2 的导入覆盖
+        "--report", str(MANIFEST_DIR / f"load_report_{DATASET_VERSION}.md"),
+        "--import-manifest", str(MANIFEST_DIR / f"import_{DATASET_VERSION}.json"),
     ]
     for flag, path in FULL_DATA_FILES.items():
         cmd.extend([f"--{flag}", str(path)])

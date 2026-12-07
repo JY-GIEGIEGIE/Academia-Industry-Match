@@ -40,6 +40,10 @@ BEGIN
     END LOOP;
 END $$;
 
+-- 兜底：若上面的文本匹配没命中（例如 PostgreSQL 改了 get_constraintdef 的格式），
+-- 显式删一次同名约束，保证下面的 ADD 不会因「already exists」而失败。
+ALTER TABLE app_user DROP CONSTRAINT IF EXISTS app_user_role_check;
+
 ALTER TABLE app_user
     ADD CONSTRAINT app_user_role_check
     CHECK (role IN ('researcher', 'enterprise', 'admin'));
@@ -68,6 +72,8 @@ BEGIN
         EXECUTE format('ALTER TABLE achievement DROP CONSTRAINT %I', target.conname);
     END LOOP;
 END $$;
+
+ALTER TABLE achievement DROP CONSTRAINT IF EXISTS achievement_source_check;
 
 ALTER TABLE achievement
     ADD CONSTRAINT achievement_source_check

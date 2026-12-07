@@ -92,6 +92,20 @@ class DevDbGuardTests(unittest.TestCase):
     def test_dev_database_is_allowed(self) -> None:
         self.assertIsNone(common.ensure_dev_db("s2_mvp_20261125"))
 
+    def test_dsn_target_resolves_libpq_forms(self) -> None:
+        # dsn_target 取库名走 db_guard；旧的 urlsplit 会把这三种都读成安全库名
+        variants = [
+            "host=db port=5432 user=aim dbname=s08_v012_20261123",
+            "postgresql://aim:pw@db:5432/postgres?dbname=s08_v012_20261123",
+            "postgresql://aim:pw@db:5432/%73%30%38_v012_20261123",
+        ]
+        with mock.patch.dict("os.environ", {"READONLY_PROTECTED_DBS": ""}):
+            for dsn in variants:
+                name = str(common.dsn_target(dsn)["dbname"])
+                self.assertEqual(name, "s08_v012_20261123", dsn)
+                with self.assertRaises(SystemExit):
+                    common.ensure_dev_db(name)
+
     def test_allow_non_dev_does_not_bypass_protection(self) -> None:
         # allow_non_dev 是旧前缀规则的参数，只影响命名限制，不能越过保护名单。
         with mock.patch.dict("os.environ", {"READONLY_PROTECTED_DBS": ""}):

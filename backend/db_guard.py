@@ -21,18 +21,21 @@ def database_name(dsn: str) -> str:
     urlparse alone is wrong here: libpq honours `?dbname=`, keyword/value DSNs
     (`host=h dbname=x`) and percent-encoding, so a guard built on the URL path
     can be bypassed by pointing at the protected database through any of those.
+    Falling back to urlparse when psycopg is missing would silently reopen that
+    hole, so a missing dependency is an error instead.
     """
     try:
         from psycopg.conninfo import conninfo_to_dict
-    except ImportError:  # pragma: no cover - psycopg is a runtime dependency
-        conninfo_to_dict = None
+    except ImportError as exc:  # pragma: no cover - psycopg is a runtime dependency
+        raise RuntimeError(
+            "psycopg is required to resolve the database name safely; a URL-path "
+            "fallback would let ?dbname= and keyword/value DSNs bypass the guard"
+        ) from exc
 
-    if conninfo_to_dict is not None:
-        try:
-            return (conninfo_to_dict(dsn).get("dbname") or "").strip()
-        except Exception:  # noqa: BLE001 - malformed DSN falls through to urlparse
-            pass
-    return urlparse(dsn).path.lstrip("/")
+    try:
+        return (conninfo_to_dict(dsn).get("dbname") or "").strip()
+    except Exception:  # noqa: BLE001 - malformed DSN still yields a name to reject
+        return urlparse(dsn).path.lstrip("/")
 
 
 def protected_databases(env: dict[str, str] | None = None) -> tuple[str, ...]:
