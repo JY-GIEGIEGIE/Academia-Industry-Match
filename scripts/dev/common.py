@@ -6,10 +6,16 @@ import hashlib
 import hmac
 import os
 import secrets
+import sys
 import urllib.parse
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from backend.db_guard import protected_databases  # noqa: E402  (needs sys.path first)
+
 DEFAULT_DB_NAME = "s2_mvp_20261125"
 EMBEDDING_MODEL_VERSION = "qwen3.7-text-embedding-flash-1024-v1"
 PBKDF2_ITERATIONS = 260_000
@@ -90,13 +96,14 @@ def redact_dsn(dsn: str) -> str:
 
 
 def ensure_dev_db(db_name: str, allow_non_dev: bool = False) -> None:
-    """Refuse to write outside s2_mvp_* unless the caller explicitly opts in."""
+    """Refuse to write into a read-only protected database."""
     if allow_non_dev:
         return
-    if not db_name.startswith("s2_mvp_"):
+    protected = protected_databases()
+    if db_name in protected:
         raise SystemExit(
-            f"refusing to write non-development database: {db_name} "
-            "(only s2_mvp_* is allowed; pass --allow-non-dev to override)"
+            f"refusing to write read-only protected database: {db_name} "
+            f"(protected: {', '.join(protected)}; pass --allow-non-dev to override)"
         )
 
 

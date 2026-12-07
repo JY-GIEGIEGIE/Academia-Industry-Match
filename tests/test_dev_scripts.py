@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT_ROOT / "scripts" / "dev"))
@@ -68,15 +69,34 @@ class ExpectedCountTests(unittest.TestCase):
 
 
 class DevDbGuardTests(unittest.TestCase):
-    def test_non_dev_database_is_rejected(self) -> None:
-        with self.assertRaises(SystemExit):
-            common.ensure_dev_db("academia_industry_match")
+    def test_readonly_protected_database_is_rejected(self) -> None:
+        # 判据已从「s2_mvp_ 前缀」改为「是否在只读保护名单」，默认名单只有验收库。
+        with mock.patch.dict("os.environ", {"READONLY_PROTECTED_DBS": ""}):
+            with self.assertRaises(SystemExit):
+                common.ensure_dev_db("s08_v012_20261123")
+
+    def test_arbitrary_database_name_is_allowed(self) -> None:
+        # 压测库、CI 库不再需要沿用 s2_mvp_ 前缀。
+        with mock.patch.dict("os.environ", {"READONLY_PROTECTED_DBS": ""}):
+            self.assertIsNone(common.ensure_dev_db("s2_perf_20261220"))
+            self.assertIsNone(common.ensure_dev_db("academia_industry_match"))
+
+    def test_env_protected_database_is_rejected(self) -> None:
+        with mock.patch.dict("os.environ", {"READONLY_PROTECTED_DBS": "prod_demo"}):
+            with self.assertRaises(SystemExit):
+                common.ensure_dev_db("prod_demo")
+            # 追加名单不会覆盖默认值
+            with self.assertRaises(SystemExit):
+                common.ensure_dev_db("s08_v012_20261123")
 
     def test_dev_database_is_allowed(self) -> None:
         self.assertIsNone(common.ensure_dev_db("s2_mvp_20261125"))
 
     def test_explicit_override(self) -> None:
-        self.assertIsNone(common.ensure_dev_db("academia_industry_match", allow_non_dev=True))
+        with mock.patch.dict("os.environ", {"READONLY_PROTECTED_DBS": ""}):
+            self.assertIsNone(
+                common.ensure_dev_db("s08_v012_20261123", allow_non_dev=True)
+            )
 
 
 class PreflightTests(unittest.TestCase):

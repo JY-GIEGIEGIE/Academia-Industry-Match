@@ -13,11 +13,14 @@
 # ============================================================
 
 import os
+import sys
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+
+from backend.db_guard import assert_writable_db, describe_protection
 
 load_dotenv()
 
@@ -26,12 +29,9 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is not set in .env")
 
-database_name = urlparse(DATABASE_URL).path.lstrip("/")
-if not database_name.startswith("s2_mvp_"):
-    raise RuntimeError(
-        "DATABASE_URL must point to an s2_mvp_* development database; "
-        f"got {database_name or '<unknown>'}"
-    )
+# 只读保护库在这里被挡住；其余库名不再限制前缀。
+database_name = assert_writable_db(DATABASE_URL)
+print(describe_protection(), file=sys.stderr, flush=True)
 
 # SQLAlchemy requires the psycopg driver explicitly.
 if DATABASE_URL.startswith("postgresql://"):
