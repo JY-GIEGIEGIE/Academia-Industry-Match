@@ -134,9 +134,10 @@ CREATE TABLE IF NOT EXISTS match_feedback (
     CONSTRAINT uq_match_feedback_user UNIQUE (match_id, user_id)
 );
 
--- 旧版曾为 match_id 单独建索引；它被 uq_match_feedback_user 的前缀完全覆盖，
--- 属于冗余，这里清掉，改建按用户查询的索引（删除父行时避免全表扫）。
-DROP INDEX IF EXISTS ix_match_feedback_match;
+-- 契约 v0.3.0 §2.4 明确要求 match_id 与 (rating, updated_at) 两个索引。
+-- match_id 虽被唯一约束的前缀覆盖，仍按契约保留；user_id 是补充（删父行时避免全表扫）。
+CREATE INDEX IF NOT EXISTS ix_match_feedback_match
+    ON match_feedback (match_id);
 
 CREATE INDEX IF NOT EXISTS ix_match_feedback_user
     ON match_feedback (user_id);

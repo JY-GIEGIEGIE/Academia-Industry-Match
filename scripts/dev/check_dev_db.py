@@ -190,6 +190,7 @@ def main() -> int:
                 failures.append("match_feedback: table missing")
 
             expected_indexes = {
+                "ix_match_feedback_match",
                 "ix_match_feedback_user",
                 "ix_match_feedback_rating",
                 "ix_achievement_review_queue",
