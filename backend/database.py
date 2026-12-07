@@ -43,7 +43,14 @@ if DATABASE_URL.startswith("postgresql://"):
 
 engine = create_engine(
     DATABASE_URL,
-    pool_pre_ping=True
+    pool_pre_ping=True,
+    # 默认的 pool_size=5 + overflow=10 只够演示：100 并发下连接池被占满，
+    # 第 16 个请求要等 30 秒才报 QueuePool 超时，表现为整个服务假死。
+    # 上限受 PostgreSQL max_connections=100 约束，50 留给 API，其余给 worker 与运维连接。
+    pool_size=20,
+    max_overflow=30,
+    pool_timeout=10,
+    pool_recycle=1800,
 )
 
 SessionLocal = sessionmaker(
