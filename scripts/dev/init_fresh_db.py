@@ -35,23 +35,27 @@ from scripts.dev.create_dev_db import create_database  # noqa: E402
 DEFAULT_PASSWORD = "demo1234"
 DATASET_VERSION = "v0.1.2"
 PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
+EVAL_DIR = PROJECT_ROOT / "data" / "eval"
+MANIFEST_DIR = PROJECT_ROOT / "data" / "manifests"
 
-# load_db.py 的默认输入文件（v0.1 全量）；缺任何一个就不能算「全量数据就绪」。
-FULL_DATA_FILES = (
-    "achievements_clean_v0.1.jsonl",
-    "demands_v0.1.jsonl",
-    "enterprises_v0.1.jsonl",
-    "embeddings_v0.1.jsonl",
-)
+# 全量档导入 v0.1.2。load_db 的默认路径指向 v0.1，所以这里逐个显式传，
+# 缺任何一个都不能算「数据就绪」。
+FULL_DATA_FILES = {
+    "achievements": PROCESSED_DIR / "achievements_clean_v0.1.2.jsonl",
+    "demands": PROCESSED_DIR / "demands_v0.1.2.jsonl",
+    "enterprises": PROCESSED_DIR / "enterprises_v0.1.2.jsonl",
+    "embeddings": PROCESSED_DIR / "embeddings_v0.1.2.jsonl",
+    "labeled": PROCESSED_DIR / "achievements_labeled_v0.1.2.jsonl",
+    "profiles": PROCESSED_DIR / "capability_profiles_v0.1.2.jsonl",
+    "queries": EVAL_DIR / "retrieval_queries_v0.1.2.jsonl",
+    "pairs": EVAL_DIR / "pair_labels_v0.1.2.jsonl",
+    "manifest": MANIFEST_DIR / "private_data_v0.1.2.json",
+}
 
 
 def missing_full_data() -> list[Path]:
     """Paths the full import needs but the workspace does not have."""
-    return [
-        PROCESSED_DIR / name
-        for name in FULL_DATA_FILES
-        if not (PROCESSED_DIR / name).exists()
-    ]
+    return [path for path in FULL_DATA_FILES.values() if not path.exists()]
 
 
 def import_full_data(dsn: str) -> None:
@@ -62,6 +66,8 @@ def import_full_data(dsn: str) -> None:
         "--dsn", dsn,
         "--dataset-version", DATASET_VERSION,
     ]
+    for flag, path in FULL_DATA_FILES.items():
+        cmd.extend([f"--{flag}", str(path)])
     subprocess.run(cmd, check=True)
 
 
