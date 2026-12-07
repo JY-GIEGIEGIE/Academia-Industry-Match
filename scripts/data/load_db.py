@@ -2146,11 +2146,12 @@ def main() -> int:
     args = parse_args()
 
     # 写入保护：迁移和导入都算写入，只读保护库一律拒绝。
+    # --check 是纯本地校验、不连库，不该被拦（scripts/data/README.md 的用法依赖它）。
     if str(PROJECT_ROOT) not in sys.path:
         sys.path.insert(0, str(PROJECT_ROOT))
     from backend.db_guard import assert_writable_db
 
-    guard_dsn = args.dsn or os.environ.get("DATABASE_URL")
+    guard_dsn = None if args.check else (args.dsn or os.environ.get("DATABASE_URL"))
     if guard_dsn:
         try:
             assert_writable_db(guard_dsn)

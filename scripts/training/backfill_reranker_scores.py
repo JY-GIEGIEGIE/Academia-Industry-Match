@@ -16,7 +16,6 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
 
 import psycopg
 from dotenv import load_dotenv

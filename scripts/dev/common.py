@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
 import sys
 import urllib.parse
@@ -14,7 +15,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from backend.db_guard import database_name, protected_databases  # noqa: E402  (needs sys.path first)
+from backend.db_guard import protected_databases  # noqa: E402  (needs sys.path first)
 
 DEFAULT_DB_NAME = "s2_mvp_20261125"
 EMBEDDING_MODEL_VERSION = "qwen3.7-text-embedding-flash-1024-v1"
@@ -75,18 +76,28 @@ def dsn_for_db(db_name: str, env: dict[str, str] | None = None) -> str:
 
 
 def dsn_target(dsn: str) -> dict[str, str | int | None]:
-    parsed = urllib.parse.urlsplit(dsn)
+    """Connection fields as libpq resolves them.
+
+    All fields go through conninfo: mixing urlparse for host/port with libpq for
+    dbname lets a keyword/value DSN pass the guard yet connect to localhost.
+    """
+    from psycopg.conninfo import conninfo_to_dict
+
+    info = conninfo_to_dict(dsn)
+    port = info.get("port")
     return {
-        "host": parsed.hostname,
-        "port": parsed.port,
-        "user": parsed.username,
-        "password": parsed.password,
-        # 库名走 db_guard 的解析（libpq 语义），否则 ?dbname= 与 keyword/value 形式会绕过保护
-        "dbname": database_name(dsn),
+        "host": info.get("host"),
+        "port": int(port) if port else None,
+        "user": info.get("user"),
+        "password": info.get("password"),
+        "dbname": (info.get("dbname") or "").strip(),
     }
 
 
 def redact_dsn(dsn: str) -> str:
+    if "://" not in dsn:
+        # keyword/value DSN 没有 netloc 可重组，直接遮 password=...
+        return re.sub(r"(password\s*=\s*)(\S+)", r"\1***", dsn, flags=re.IGNORECASE)
     parsed = urllib.parse.urlsplit(dsn)
     if not parsed.password:
         return dsn

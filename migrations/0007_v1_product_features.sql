@@ -81,6 +81,22 @@ ALTER TABLE achievement
 
 -- 0001 把年份写死在 2000–2026，2027 年起用户新建成果会直接撞约束。
 -- 放宽到 1900–2100：够用且不需要每年改迁移。
+-- 先按定义内容匹配删除，避免约束名与预期不符时放宽静默失效。
+DO $$
+DECLARE
+    target record;
+BEGIN
+    FOR target IN
+        SELECT conname
+        FROM pg_constraint
+        WHERE conrelid = 'achievement'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%publication_year%'
+    LOOP
+        EXECUTE format('ALTER TABLE achievement DROP CONSTRAINT %I', target.conname);
+    END LOOP;
+END $$;
+
 ALTER TABLE achievement
     DROP CONSTRAINT IF EXISTS achievement_publication_year_check;
 ALTER TABLE achievement

@@ -218,9 +218,23 @@ def main() -> int:
     result = subprocess.run(command, check=False, cwd=PROJECT_ROOT)
     if result.returncode != 0:
         return result.returncode
+
+    # 导入成功不等于结构对：把 v1 底座断言跑一遍，失败就不算建好。
+    print("\nchecking schema and counts ...", flush=True)
+    verify = subprocess.run(
+        [
+            sys.executable,
+            str(PROJECT_ROOT / "scripts" / "dev" / "check_dev_db.py"),
+            "--db-name", db_name,
+            "--expect-v1",
+        ],
+        check=False,
+        cwd=PROJECT_ROOT,
+    )
+    if verify.returncode != 0:
+        return verify.returncode
     print("\n下一步：")
     print(f"  {sys.executable} scripts/dev/seed_demo.py --db-name {db_name}")
-    print(f"  {sys.executable} scripts/dev/check_dev_db.py --db-name {db_name}")
     return 0
 
 
