@@ -1,5 +1,5 @@
 {
-  "base_url": "http://aim-perf-api:8000",
+  "base_url": "http://127.0.0.1:8000",
   "generated_at": "2026-12-07T09:19:18.039859+00:00",
   "write_endpoints": true,
   "runs": [
