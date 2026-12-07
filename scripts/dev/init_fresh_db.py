@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""一键初始化开发库：建库 → 迁移 0001–0007 → 演示账号。
+"""一键初始化开发库：建库 → 迁移 0001–0007 → 演示账号（→ 全量数据）。
 
-默认档只做这三件事，能在完全空的数据库上跑通，用于新环境、CI 与压测库。
-完整档（导入 v0.1.2 全量数据）是这条命令的另一个开关，不在本档内。
+默认档只做前三件事，能在完全空的数据库上跑通，用于新环境、CI 与压测库。
+`--full` 额外导入 v0.1.2 全量数据；本地没有数据时明确报错，不会静默建一个空库。
 
 可重复执行：库已存在则复用，迁移幂等，账号按 user_id upsert。
 """
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -31,6 +32,36 @@ from scripts.dev.common import (  # noqa: E402
 from scripts.dev.create_dev_db import create_database  # noqa: E402
 
 DEFAULT_PASSWORD = "demo1234"
+DATASET_VERSION = "v0.1.2"
+PROCESSED_DIR = PROJECT_ROOT / "data" / "processed"
+
+# load_db.py 的默认输入文件（v0.1 全量）；缺任何一个就不能算「全量数据就绪」。
+FULL_DATA_FILES = (
+    "achievements_clean_v0.1.jsonl",
+    "demands_v0.1.jsonl",
+    "enterprises_v0.1.jsonl",
+    "embeddings_v0.1.jsonl",
+)
+
+
+def missing_full_data() -> list[Path]:
+    """Paths the full import needs but the workspace does not have."""
+    return [
+        PROCESSED_DIR / name
+        for name in FULL_DATA_FILES
+        if not (PROCESSED_DIR / name).exists()
+    ]
+
+
+def import_full_data(dsn: str) -> None:
+    """Delegate the actual load to the existing loader; it owns the format details."""
+    cmd = [
+        sys.executable,
+        str(_DATA_SCRIPT_DIR / "load_db.py"),
+        "--dsn", dsn,
+        "--dataset-version", DATASET_VERSION,
+    ]
+    subprocess.run(cmd, check=True)
 
 
 def seed_accounts(dsn: str, password: str) -> None:
@@ -51,6 +82,8 @@ def main() -> int:
     parser.add_argument("--dsn", default=None)
     parser.add_argument("--password", default=None,
                         help=f"demo account password (default: {DEFAULT_PASSWORD})")
+    parser.add_argument("--full", action="store_true",
+                        help="also import the v0.1.2 dataset; fails loudly when data is absent")
     parser.add_argument("--allow-non-dev", action="store_true",
                         help="allow a database name that is not a development database")
     args = parser.parse_args()
@@ -67,7 +100,23 @@ def main() -> int:
     ensure_dev_db(args.db_name, args.allow_non_dev)
     print(f"target: {redact_dsn(dsn)}")
 
-    print("\n[1/3] 数据库")
+    # 全量档先确认数据在场，再动手：缺数据时库里不留任何半成品。
+    if args.full:
+        missing = missing_full_data()
+        if missing:
+            print(f"\n全量数据未就绪，未做任何改动。缺少：", file=sys.stderr)
+            for path in missing:
+                print(f"  - {path}", file=sys.stderr)
+            print(
+                "  从群文件取 S-08_v0.1.2_2026-11-23.zip，解压到 data/processed/ 后重跑；"
+                "只想要可登录的空库请去掉 --full。",
+                file=sys.stderr,
+            )
+            return 2
+
+    total = 4 if args.full else 3
+
+    print(f"\n[1/{total}] 数据库")
     create_database(
         dsn,
         args.db_name,
@@ -75,15 +124,19 @@ def main() -> int:
         allow_non_dev=args.allow_non_dev,
     )
 
-    print("\n[2/3] 迁移")
+    print(f"\n[2/{total}] 迁移")
     db = Database(dsn)
     try:
         apply_migrations(db)
     finally:
         db.close()
 
-    print("\n[3/3] 演示账号")
+    print(f"\n[3/{total}] 演示账号")
     seed_accounts(dsn, password)
+
+    if args.full:
+        print(f"\n[4/{total}] 全量数据（{DATASET_VERSION}）")
+        import_full_data(dsn)
 
     print("\n初始化完成。接下来：")
     print("  docker compose up -d")
