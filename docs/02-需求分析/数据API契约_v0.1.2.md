@@ -100,11 +100,25 @@
 | 401 | 40101 | 未认证 |
 | 403 | 40301 | 无访问权限 |
 | 404 | 40401 | 数据不存在 |
+| 405 | 40501 | 请求方法不允许 |
 | 409 | 40901 | 数据冲突 |
 | 422 | 42201 | 字段校验失败 |
 | 500 | 50001 | 服务器内部错误 |
 | 503 | 50301 | 服务暂时不可用 |
 
+**未注册路由的错误响应：**
+
+对于不存在的 API 路径，服务端返回 HTTP 404，使用与其他业务异常一致的统一响应结构：
+
+```json
+{
+  "code": 40401,
+  "message": "Not Found",
+  "data": null
+}
+```
+
+此约定同时适用于 FastAPI/Starlette 路由层产生的 HTTP 404 异常，不再返回默认的 `{"detail": "Not Found"}` 格式。对已有路由使用不支持的 HTTP 方法时，路由层返回 HTTP 405，业务码为 `40501`，响应结构相同。现有业务异常状态码及响应字段保持不变。
 
 ### 2.5 身份认证
 
@@ -1004,3 +1018,4 @@ OpenAlex 元数据可以用于项目，但科研摘要可能受出版商版权�
 | v0.1.2（2026-11-29） | 新增 S-16 可选 reranker 双分数落库与 `ranking=default|reranker` 读时选择；新增 `reranker_score`/`reranker_model`/`reranker_version`、`ranking_score`/`ranking` 字段；`ranking=reranker` 按 reranker_score 排序并过滤空值，详情缺失返回 409；默认行为不变 | 贾越（PM，S-16） |
 | v0.1.2（2026-11-26） | 保留原章节及已审核字段；按 S-12/S-10/S-14 交接补充认证、发布、Celery 状态、合作意向及空值规则；纳入 FE 追加的发布者信息和意向筛选/标题字段；按最终 S-10 包修正 B2 `model=b2`、`prompt_version=b2-rule-v1`，P1 `model=qwen3.8-flash`、`prompt_version=v0.1`；简化任务状态响应、移除未定义的列表综合风险分并标注拒绝意向接口为可选 | 朱柔璇（BE1） |
 | v0.1.2（2026-11-28） | 补充标签响应示例的所属对象 ID；明确意向 `match_id` 可空、拒绝接口已实现；将确认后联系人响应统一为科研方与企业方双联系人结构，使用 `is_simulated=true`，移除顶层通用 `email` / `phone` / `is_mock`，同步更新隐私表述；补充 `POST /pipeline-runs/{run_id}/retry` 的投递失败重试契约。 | 朱柔璇（BE1） |
+| v0.1.2（2026-11-29） | S-11 错误响应规范补充：明确未知 API 路由返回 HTTP 404，统一使用 `code=40401`、`message="Not Found"`、`data=null` 的响应结构；补充 HTTP 405 业务码 `40501`；覆盖 FastAPI/Starlette 路由层异常，现有业务错误码及响应字段保持不变。 | 朱柔璇（BE1） |

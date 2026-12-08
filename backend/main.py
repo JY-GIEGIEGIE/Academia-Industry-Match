@@ -15,7 +15,8 @@
 
 import logging
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, Request
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
@@ -60,16 +61,17 @@ app.include_router(taxonomy_router)
 app.include_router(matches_router)
 app.include_router(intents_router)
 
-@app.exception_handler(HTTPException)
+@app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(
     request: Request,
-    exc: HTTPException,
+    exc: StarletteHTTPException,
 ):
     codes = {
         400: 40001,
         401: 40101,
         403: 40301,
         404: 40401,
+        405: 40501,
         409: 40901,
         422: 42201,
         500: 50001,
