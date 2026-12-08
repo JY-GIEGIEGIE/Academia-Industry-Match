@@ -19,6 +19,8 @@ jobs:
           pip install -r requirements.txt
       - name: Compile Python files
         run: python -m compileall -q scripts backend tests
+      - name: Repo hygiene (line endings + stale write-guard wording)
+        run: python scripts/repo_hygiene_check.py
       - name: Run Python tests
         env:
           DATABASE_URL: postgresql://aim:ci-only@127.0.0.1:5432/s2_mvp_ci_tests

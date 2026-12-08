@@ -97,15 +97,51 @@
 
 ## 6. 验收命令
 
+第一次冲刺的数据侧命令（历史，薄切片阶段）：
+
 ```bash
 python -m compileall -q scripts
 python scripts/data/validate_thin_slice.py --version v0.1-thin
 ```
 
-新增脚本后自行补 pytest/校验，并在 PR/交接里写命令和结果。`validate_thin_slice.py` 只覆盖 100 条薄切片；扩到 300—400 条后必须扩展校验（数量、6+2 子方向、100 需求、25 企业、模拟标记）。
+`validate_thin_slice.py` 只覆盖 100 条薄切片；扩到 300—400 条后必须扩展校验（数量、6+2 子方向、100 需求、25 企业、模拟标记）。
+
+第三轮容器化后，测试与库断言走 compose：
+
+```bash
+# 完整 pytest（必须带 -v 挂载，否则容器内 conftest 找不到依赖）
+MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps \
+  -v "$(pwd -W):/app" -w /app \
+  -e DATABASE_URL="postgresql://aim:change-me-local-dev@db:5432/s2_mvp_20261125" \
+  api python -m pytest -q
+
+# 开发库 v1 断言
+MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps \
+  -v "$(pwd -W):/app" -w /app api python scripts/dev/check_dev_db.py \
+  --expect-v1 --dsn "postgresql://aim:change-me-local-dev@db:5432/s2_mvp_20261125"
+
+# 仓库卫生（行尾 + 旧口径，CI 同款）
+python scripts/repo_hygiene_check.py
+```
+
+新增脚本后自行补 pytest/校验，并在 PR/交接里写命令和结果。
 
 ## 7. 交付格式
 
 每个任务交：输出路径 + 命令/结果 + manifest/日志/报告 + 版本字段（`dataset_version`、`taxonomy_version`、`embedding_model_version`）。
 
 第一次冲刺的所有产出标注 `sprint: 2026-11-22`。
+
+## 8. 任务文档来源（第三轮起）
+
+组长在微信群下发的任务文档（契约增量、任务分配、目标方案等）不在仓库里，只落在微信文件缓存 `D:/WeiXin_cache/xwechat_files/` 下，会话结束后原文会离开上下文。
+
+- 拿到文档后**立刻在 `.scratch/` 留一份本地副本**，后续以副本为准。
+- 上下文里找不到时，先翻 `.scratch/`，再检索本地会话记录，别只看当前上下文。
+- 缓存根目录可能随账号变化，不要写死带 wxid 的完整路径。
+
+## 9. 推送前检查
+
+多人并行合 PR 期间，`main` 可能在本地操作时前进。推送前先 `git fetch origin` 确认 `origin/main` 没动；如已前进，先 rebase 再推。
+
+`main` 历史里曾有 CRLF blob（`.gitattributes` 声明 `eol=lf` 但提交未合规），rebase 时会报幽灵修改/整文件冲突。处理办法：从新 `main` 建一个执行 `git add --renormalize .` 的过渡基线，把工作分支 rebase 到该基线，再丢弃过渡基线。`scripts/repo_hygiene_check.py` 会在 CI 拦截新增的 CRLF blob。

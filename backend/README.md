@@ -142,7 +142,7 @@ CELERY_RESULT_BACKEND=redis://127.0.0.1:6379/1
 **注意：**
 
 - `.env` 包含敏感信息，不应提交到 Git。
-- `backend/db_guard.py` 用 `READONLY_PROTECTED_DBS` 黑名单保护只读库，不再要求库名以 `s2_mvp_` 开头。
+- 写库保护见 `scripts/dev/README.md` 的「写库保护口径（权威）」：黑名单、无覆盖开关。
 - 开发数据库为 `s2_mvp_20261125`。
 - 冻结验收数据库 `s08_v012_20261123` 不得用于开发写入或破坏性测试。
 - API 与 Celery Worker 必须连接同一开发数据库。
@@ -692,7 +692,7 @@ Windows PowerShell：
 
 ### 9.2 写入被拒绝：`database is protected from writes`
 
-目标库在 `READONLY_PROTECTED_DBS` 黑名单里（默认是冻结验收库 `s08_v012_20261123`）。检查 `.env` 中的 `DATABASE_URL`，换到名单外的库；该拒绝没有覆盖开关。
+目标库被写保护黑名单拒绝。检查 `.env` 中的 `DATABASE_URL`，换到名单外的库；该拒绝没有覆盖开关。完整口径见 `scripts/dev/README.md` 的「写库保护口径（权威）」。
 
 名单外的库名不再限制前缀，因此压测库、CI 库可以直接使用，无需改代码。
 

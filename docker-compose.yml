@@ -42,7 +42,7 @@ services:
       timeout: 3s
       retries: 20
 
-  # S-12：FastAPI；DATABASE_URL 指向的库须不在 READONLY_PROTECTED_DBS 黑名单内。
+  # S-12：FastAPI；DATABASE_URL 指向的库须可写，规则见 scripts/dev/README.md。
   api:
     build:
       context: .
@@ -71,7 +71,7 @@ services:
       retries: 3
       start_period: 20s
 
-  # S-12：S-10 的 Celery 任务；DATABASE_URL 指向的库须不在 READONLY_PROTECTED_DBS 黑名单内。
+  # S-12：S-10 的 Celery 任务；DATABASE_URL 指向的库须可写，规则见 scripts/dev/README.md。
   worker:
     build:
       context: .
