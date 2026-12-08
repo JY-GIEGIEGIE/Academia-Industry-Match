@@ -546,6 +546,7 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 | 401 | 40101 | 未认证或 Token 无效 |
 | 403 | 40301 | 无访问权限 |
 | 404 | 40401 | 业务记录不存在 |
+| 405 | 40501 | 请求方法不允许 |
 | 409 | 40901 | 资源状态冲突 |
 | 422 | 42201 | 参数验证失败 |
 | 500 | 50001 | 内部服务错误 |
@@ -561,7 +562,7 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 }
 ```
 
-未注册的 API 路由同样使用统一错误响应格式。FastAPI/Starlette 的 HTTP 异常由 `starlette.exceptions.HTTPException` 处理器统一转换为 `code`、`message`、`data` 结构。
+未注册的 API 路由同样使用统一错误响应格式。FastAPI/Starlette 的 HTTP 异常由 `starlette.exceptions.HTTPException` 处理器统一转换为 `code`、`message`、`data` 结构；对已有路由使用不支持的 HTTP 方法时返回 HTTP 405 与业务码 `40501`。
 
 例如，请求不存在的接口 `GET /api/v1/nonexistent-endpoint` 时，返回 HTTP 404：
 
@@ -763,4 +764,4 @@ docker compose ps
 | 版本 | 变更内容                                                                                                                                                                | 负责人 |
 |---|---------------------------------------------------------------------------------------------------------------------------------------------------------------------|---|
 | v0.1.2（2026-11-28） | 补充 S-11 后端 API 运行与测试说明、跨平台命令；更新 Stage 3 真实 HTTP 冒烟结果为 37 PASS / 0 FAIL / 0 SKIP；确认 S-13 主匹配对双端查询与已有任务状态核查通过，保留 Mock 测试范围说明。                                         | 朱柔璇（BE1） |
-| v0.1.2（2026-11-29） | 修复：将 HTTP 异常处理器注册到 `starlette.exceptions.HTTPException`，统一未知 API 路由的 HTTP 404 响应格式为 `code=40401`、`message="Not Found"`、`data=null`；同步更新 API 契约测试与文档，保持现有业务异常处理行为不变。 | 朱柔璇（BE1） |
+| v0.1.2（2026-11-29） | 修复：将 HTTP 异常处理器注册到 `starlette.exceptions.HTTPException`，统一未知 API 路由的 HTTP 404 响应格式为 `code=40401`、`message="Not Found"`、`data=null`；补充 HTTP 405 业务码 `40501`；同步更新 API 契约测试与文档，保持现有业务异常处理行为不变。 | 朱柔璇（BE1） |

@@ -214,3 +214,14 @@ def test_unknown_endpoint_returns_404(client):
         "message": "Not Found",
         "data": None,
     }
+
+
+def test_method_not_allowed_returns_405(client):
+    response = client.post("/api/v1/taxonomy")
+
+    assert response.status_code == 405
+    assert response.json() == {
+        "code": 40501,
+        "message": "Method Not Allowed",
+        "data": None,
+    }
