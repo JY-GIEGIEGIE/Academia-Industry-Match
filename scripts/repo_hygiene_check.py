@@ -10,9 +10,8 @@ identical on Windows where checkout may leave CRLF behind):
    whole-file conflicts. Fail if any tracked text blob contains CRLF.
 
 2. Stale write-guard wording: the dev DB guard is now an absolute
-   READONLY_PROTECTED_DBS blacklist. The old "only s2_mvp_* is allowed" and
-   "--allow-non-dev overrides it" wording is wrong and has recurred in five
-   docs. Fail if it is introduced again.
+   READONLY_PROTECTED_DBS blacklist. The retired allow-list / override
+   wording is wrong and has recurred in five docs. Fail if it returns.
 
 Usage: python scripts/repo_hygiene_check.py [--repo-root PATH]
 Exit 0 if clean, 1 otherwise. Safe to run locally and in CI.
@@ -29,13 +28,18 @@ from pathlib import Path
 TEXT_EXTS = {".py", ".md", ".json", ".jsonl", ".yml", ".yaml", ".sql", ".txt", ".csv"}
 
 # The guard is a blacklist with no override. These phrasings describe the
-# retired allow-list and must not come back.
+# retired allow-list and must not come back. Patterns are built from variables
+# so this script's own source (which inevitably names them) is not matched.
+_FLAG = "allow-non-dev"
+_OVERRIDE = "覆盖"
+_MUST_POINT = "DATABASE_URL must point to an " + "s2_mvp"
 STALE_PATTERNS = [
-    re.compile(r"只允许.{0,12}s2_mvp_"),
-    re.compile(r"allow-non-dev.{0,20}覆盖"),
-    re.compile(r"DATABASE_URL must point to an s2_mvp"),
-    re.compile(r"要求数据库名称以.{0,8}s2_mvp_"),
+    re.compile("只允许" + r".{0,12}" + "s2_mvp_"),
+    re.compile(_FLAG + r".{0,20}" + _OVERRIDE),
+    re.compile(_MUST_POINT),
+    re.compile("要求数据库名称以" + r".{0,8}" + "s2_mvp_"),
 ]
+SELF = "scripts/repo_hygiene_check.py"
 
 
 def git(*args: str, cwd: Path) -> str:
@@ -65,6 +69,10 @@ def check_line_endings(root: Path, files: list[str]) -> list[str]:
 def check_stale_wording(root: Path, files: list[str]) -> list[str]:
     bad: list[str] = []
     for rel in files:
+        # This checker names the retired phrases in its own source and docstring;
+        # skip it so the check does not match itself.
+        if rel == SELF:
+            continue
         if Path(rel).suffix.lower() not in TEXT_EXTS:
             continue
         blob = subprocess.run(
