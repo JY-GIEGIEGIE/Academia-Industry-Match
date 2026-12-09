@@ -23,6 +23,7 @@
 from datetime import datetime
 from typing import Any, Literal
 
+from backend.auth import ErrorResponse, get_current_user
 from backend.database import get_db
 from backend.routers.achievements import (
     FROM_SQL as ACHIEVEMENT_FROM_SQL,
@@ -45,7 +46,7 @@ from backend.routers.demands import (
     to_demand,
 )
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
@@ -107,6 +108,51 @@ class MatchDetailResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: MatchDetail
+
+
+# ---------- S-19: Match feedback schemas ----------
+
+FeedbackRating = Literal[
+    "useful",
+    "neutral",
+    "irrelevant",
+]
+
+FeedbackReason = Literal[
+    "field_mismatch",
+    "trl_gap",
+    "metric_shortfall",
+    "coop_conflict",
+    "evidence_weak",
+]
+
+
+class MatchFeedbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    rating: FeedbackRating
+    reason_tags: list[FeedbackReason] = Field(
+        default_factory=list
+    )
+    comment: str | None = Field(
+        default=None,
+        max_length=300,
+    )
+
+
+class MatchFeedbackData(BaseModel):
+    feedback_id: str
+    match_id: str
+    user_id: str
+    rating: FeedbackRating
+    reason_tags: list[FeedbackReason]
+    comment: str | None = None
+
+
+class MatchFeedbackResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: MatchFeedbackData
 
 
 # ---------- Matching fields ----------
@@ -436,3 +482,45 @@ def get_match(
             db, [row], detail=True, ranking=ranking
         )[0],
     }
+
+
+# ---------- S-19: Match feedback endpoint ----------
+
+@router.post(
+    "/matches/{match_id}/feedback",
+    response_model=MatchFeedbackResponse,
+    summary="Submit or update match feedback",
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "Match not found",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Invalid feedback data",
+        },
+        503: {
+            "model": ErrorResponse,
+            "description": "Feedback submission not yet available",
+        },
+    },
+)
+def submit_match_feedback(
+    match_id: str,
+    request: MatchFeedbackRequest,
+    user: dict = Depends(get_current_user),
+):
+    """
+    Submit or update feedback for a matching result.
+
+    S-19 initial API skeleton.
+    Database persistence and upsert logic are not implemented yet.
+    """
+    raise HTTPException(
+        status_code=503,
+        detail="Match feedback not yet available",
+    )

@@ -17,10 +17,17 @@
 #   POST /api/v1/demands
 # ============================================================
 
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
+from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    HTTPException,
+    UploadFile,
+)
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -101,6 +108,144 @@ class DemandPublishResponse(BaseModel):
     code: int = 0
     message: str = "success"
     data: DemandPublishData
+
+
+# ---------- S-19: DOI import schemas ----------
+
+class DOIImportRequest(BaseModel):
+    doi: str = Field(min_length=1)
+
+
+class DOIImportData(BaseModel):
+    source: Literal["openalex"] = "openalex"
+    source_id: str
+    doi: str
+    source_url: str
+    title_original: str
+    abstract_original: str
+    publication_year: int | None = None
+    type: str = "article"
+    language: str = "en"
+
+
+class DOIImportResponse(BaseModel):
+    code: int = 0
+    message: str = "success"
+    data: DOIImportData
+
+
+# ---------- S-19: PDF import schemas ----------
+
+class PDFImportData(BaseModel):
+    source: Literal["user_pdf"] = "user_pdf"
+    title_original: str
+    abstract_original: str
+    suggested_tech_field: str | None = None
+    suggested_trl: int | None = Field(
+        default=None,
+        ge=1,
+        le=9,
+    )
+    suggested_metrics: list[dict[str, Any]] = Field(
+        default_factory=list,
+    )
+    raw_excerpt: str
+
+
+class PDFImportResponse(BaseModel):
+    code: int = 0
+    message: str = "success"
+    data: PDFImportData
+
+
+# ---------- S-19: Achievement creation schemas ----------
+
+class AchievementCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title_original: str = Field(min_length=1)
+    abstract_original: str = Field(min_length=30)
+    primary_tech_field: str = Field(min_length=1)
+
+    source: Literal[
+        "user_manual", "openalex", "user_pdf"
+    ] = "user_manual"
+
+    doi: str | None = None
+    source_url: str | None = None
+    publication_year: int | None = Field(
+        default=None,
+        ge=1900,
+        le=2100,
+    )
+    type: str | None = None
+    trl: int | None = Field(default=None, ge=1, le=9)
+    application_scenarios: list[str] = Field(
+        default_factory=list
+    )
+    cooperation_modes: list[str] = Field(
+        default_factory=list
+    )
+    key_metrics: list[dict[str, Any]] = Field(
+        default_factory=list
+    )
+
+
+class AchievementCreateData(BaseModel):
+    achievement_id: str
+    run_id: str
+
+
+class AchievementCreateResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: AchievementCreateData
+
+
+# ---------- S-19: Demand creation schemas ----------
+
+class TechnicalMetric(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1)
+    operator: str = Field(min_length=1)
+    value: str | float | int
+    unit: str = ""
+
+
+class DemandCreateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1)
+    pain_point: str = Field(min_length=1)
+    expected_solution: str = Field(min_length=1)
+    required_trl: int = Field(ge=1, le=9)
+    primary_tech_field: str = Field(min_length=1)
+
+    technical_metrics: list[TechnicalMetric] = Field(
+        default_factory=list
+    )
+    budget_range: str | None = None
+    timeline: str | None = None
+    cooperation_modes: list[str] = Field(
+        default_factory=list
+    )
+    application_scenarios: list[str] = Field(
+        default_factory=list
+    )
+    region: str | None = None
+    valid_until: date | None = None
+
+
+class DemandCreateData(BaseModel):
+    demand_id: str
+    run_id: str
+
+
+class DemandCreateResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: DemandCreateData
 
 
 def publish_record(
@@ -280,3 +425,153 @@ def publish_demand(
             "run_id": run_id,
         },
     }
+
+
+# ---------- S-19: DOI import endpoint ----------
+
+@router.post(
+    "/achievements/import/doi",
+    response_model=DOIImportResponse,
+    summary="Import achievement metadata from DOI",
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+def import_achievement_doi(
+    request: DOIImportRequest,
+    user: dict = Depends(require_role("researcher")),
+):
+    """
+    Retrieve achievement metadata from OpenAlex using a DOI.
+
+    S-19 API skeleton: OpenAlex integration is pending.
+    This endpoint does not persist data.
+    """
+    raise HTTPException(
+        status_code=503,
+        detail="DOI import not yet available",
+    )
+
+
+# ---------- S-19: PDF import endpoint ----------
+
+MAX_PDF_SIZE = 10 * 1024 * 1024
+
+@router.post(
+    "/achievements/import/pdf",
+    response_model=PDFImportResponse,
+    summary="Import achievement metadata from PDF",
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        413: {"model": ErrorResponse},
+        415: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        502: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+async def import_achievement_pdf(
+    file: UploadFile = File(...),
+    user: dict = Depends(require_role("researcher")),
+):
+    """
+    Extract achievement metadata from a PDF.
+
+    S-19 API skeleton: PDF extraction and LLM integration
+    are not yet implemented.
+    """
+    if (
+        file.content_type != "application/pdf"
+        or not (file.filename or "").lower().endswith(".pdf")
+    ):
+        raise HTTPException(
+            status_code=415,
+            detail="Only PDF files are supported",
+        )
+
+    content = await file.read(MAX_PDF_SIZE + 1)
+
+    if len(content) > MAX_PDF_SIZE:
+        raise HTTPException(
+            status_code=413,
+            detail="PDF exceeds 10 MB limit",
+        )
+
+    if not content.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=415,
+            detail="Invalid PDF file",
+        )
+
+    raise HTTPException(
+        status_code=503,
+        detail="PDF extraction not yet available",
+    )
+
+
+# ---------- S-19: Achievement creation endpoint ----------
+
+@router.post(
+    "/achievements/create",
+    response_model=AchievementCreateResponse,
+    summary="Create a new research achievement",
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+def create_achievement(
+    request: AchievementCreateRequest,
+    user: dict = Depends(require_role("researcher")),
+):
+    """
+    Create a research achievement.
+
+    S-19 initial API skeleton.
+    Database persistence and matching pipeline integration
+    are not implemented yet.
+    """
+    raise HTTPException(
+        status_code=503,
+        detail="Achievement creation not yet available",
+    )
+
+
+# ---------- S-19: Demand creation endpoint ----------
+
+@router.post(
+    "/demands/create",
+    response_model=DemandCreateResponse,
+    summary="Create a new enterprise technology demand",
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+        503: {"model": ErrorResponse},
+    },
+)
+def create_demand(
+    request: DemandCreateRequest,
+    user: dict = Depends(require_role("enterprise")),
+):
+    """
+    Create a new enterprise technology demand.
+
+    S-19 initial API skeleton.
+    Database persistence and matching pipeline integration
+    are not implemented yet.
+    """
+    raise HTTPException(
+        status_code=503,
+        detail="Demand creation not yet available",
+    )

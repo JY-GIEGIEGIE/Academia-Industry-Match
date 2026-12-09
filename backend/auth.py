@@ -26,7 +26,7 @@ from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from typing import Literal
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -107,6 +107,38 @@ AUTH_403_RESPONSE = {
 class LoginRequest(BaseModel):
     username: str
     password: str
+
+
+class RegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=32)
+    password: str = Field(min_length=6, max_length=64)
+    role: Literal["researcher", "enterprise"]
+    display_name: str = Field(min_length=1)
+    organization: str = Field(min_length=1)
+    contact_email: str | None = None
+    contact_phone: str | None = None
+    industry: str | None = None
+    region: str | None = None
+
+
+class RegisterUserResponse(BaseModel):
+    user_id: str
+    username: str
+    role: Literal["researcher", "enterprise"]
+    display_name: str
+    organization: str
+    is_demo: bool
+
+
+class RegisterData(BaseModel):
+    token: str
+    user: RegisterUserResponse
+
+
+class RegisterResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: RegisterData
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
@@ -242,3 +274,34 @@ def me(user: dict = Depends(get_current_user)):
         "message": "success",
         "data": user,
     }
+
+
+@router.post(
+    "/register",
+    response_model=RegisterResponse,
+    responses={
+        409: {
+            "model": ErrorResponse,
+            "description": "Username already exists",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Invalid registration data",
+        },
+        503: {
+            "model": ErrorResponse,
+            "description": "Registration not yet available",
+        },
+    },
+)
+def register(request: RegisterRequest):
+    """
+    Register a new researcher or enterprise user.
+
+    S-19 initial API skeleton.
+    Database persistence and token issuance are not yet implemented.
+    """
+    raise HTTPException(
+        status_code=503,
+        detail="Registration not yet available",
+    )
