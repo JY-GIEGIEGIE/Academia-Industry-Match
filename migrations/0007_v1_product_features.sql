@@ -1,7 +1,7 @@
 -- migrations/0007_v1_product_features.sql
 -- S-17 / v1.0.0：用户注册与 RBAC（含 admin）、真实联系方式、演示账号标记、
 -- 成果自由新建（user_manual / user_pdf）与审核留痕、意向附言与关闭、匹配反馈采集。
--- 契约：《数据API契约增量_v0.3.0_2026-12-07》§2（PM 于 2026-12-07 下发，未入库）。
+-- 契约：《数据API契约增量 v0.3.0（冻结版_2026-12-09）》§2（M1 冻结生效，100% 向后兼容 v0.1.2）。
 --
 -- 企业注册兜底口径：enterprise 的 industry / size / region / main_business 四列均为
 -- NOT NULL，而注册表单只提供机构名与可选行业、区域。BE1 实现 POST /auth/register 时按
