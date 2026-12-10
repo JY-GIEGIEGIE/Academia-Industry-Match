@@ -27,15 +27,18 @@ BEGIN
     END LOOP;
 END $$;
 
+ALTER TABLE achievement_tag DROP CONSTRAINT IF EXISTS achievement_tag_review_status_check;
 ALTER TABLE achievement_tag
     ADD CONSTRAINT achievement_tag_review_status_check
     CHECK (review_status IN ('pending', 'approved', 'rejected', 'needs_review'));
 
+ALTER TABLE achievement_extraction DROP CONSTRAINT IF EXISTS achievement_extraction_review_status_check;
 ALTER TABLE achievement_extraction
     ADD CONSTRAINT achievement_extraction_review_status_check
     CHECK (review_status IN ('pending', 'approved', 'rejected', 'needs_review'));
 
 -- §4.9 says demand_tag has the same fields as achievement_tag; keep one enum.
+ALTER TABLE demand_tag DROP CONSTRAINT IF EXISTS demand_tag_review_status_check;
 ALTER TABLE demand_tag
     ADD CONSTRAINT demand_tag_review_status_check
     CHECK (review_status IN ('pending', 'approved', 'rejected', 'needs_review'));

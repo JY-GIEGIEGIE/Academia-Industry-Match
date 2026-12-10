@@ -1,4 +1,4 @@
-"""Seed the two demonstration accounts, bind/unbind demo records, or reset derived demo state."""
+"""Seed the three demonstration accounts, bind/unbind demo records, or reset derived demo state."""
 
 from __future__ import annotations
 
@@ -42,6 +42,13 @@ ACCOUNTS = (
         "role": "enterprise",
         "display_name": "企业演示用户",
     },
+    {
+        # 第三轮：管理员演示号。联系方式留空，与种子账号口径一致。
+        "user_id": "user_admin_demo",
+        "username": "admin_demo",
+        "role": "admin",
+        "display_name": "平台管理员",
+    },
 )
 
 
@@ -61,14 +68,16 @@ def upsert_account(conn: psycopg.Connection, account: dict[str, str], password: 
     ).fetchone()
     if existing is None:
         conn.execute(
-            "INSERT INTO app_user (user_id, username, password_hash, role, display_name) "
-            "VALUES (%s, %s, %s, %s, %s)",
+            "INSERT INTO app_user "
+            "(user_id, username, password_hash, role, display_name, is_demo) "
+            "VALUES (%s, %s, %s, %s, %s, %s)",
             (
                 account["user_id"],
                 account["username"],
                 hash_password(password),
                 account["role"],
                 account["display_name"],
+                True,
             ),
         )
         print(f"created account: {account['username']} ({account['role']})")
@@ -79,10 +88,17 @@ def upsert_account(conn: psycopg.Connection, account: dict[str, str], password: 
             (hash_password(password), account["user_id"]),
         )
     conn.execute(
-        "UPDATE app_user SET username = %s, role = %s, display_name = %s WHERE user_id = %s",
-        (account["username"], account["role"], account["display_name"], account["user_id"]),
+        "UPDATE app_user SET username = %s, role = %s, display_name = %s, is_demo = %s "
+        "WHERE user_id = %s",
+        (
+            account["username"],
+            account["role"],
+            account["display_name"],
+            True,
+            account["user_id"],
+        ),
     )
-    print(f"updated account: {account['username']} ({account['role']})")
+    print(f"account ready: {account['username']} ({account['role']})")
 
 
 def bind_record(
@@ -131,6 +147,22 @@ def reset_derived(conn: psycopg.Connection, achievement_id: str, demand_id: str)
     This is a development-only rollback helper. It intentionally does not cancel
     an in-flight worker; prefer restoring the pre-Gate-1 database snapshot.
     """
+    # match_feedback 随 match_score 级联删除。先数出来再删，别让反馈「悄悄少了几条」。
+    has_feedback = bool(
+        conn.execute(
+            "SELECT to_regclass('public.match_feedback') IS NOT NULL"
+        ).fetchone()[0]
+    )
+    feedback = 0
+    if has_feedback:
+        feedback = int(
+            conn.execute(
+                "SELECT count(*) FROM match_feedback f "
+                "JOIN match_score m ON m.match_id = f.match_id "
+                "WHERE m.achievement_id = %s OR m.demand_id = %s",
+                (achievement_id, demand_id),
+            ).fetchone()[0]
+        )
     matches = conn.execute(
         "DELETE FROM match_score WHERE achievement_id = %s OR demand_id = %s",
         (achievement_id, demand_id),
@@ -139,9 +171,10 @@ def reset_derived(conn: psycopg.Connection, achievement_id: str, demand_id: str)
         "DELETE FROM intent WHERE achievement_id = %s AND demand_id = %s",
         (achievement_id, demand_id),
     ).rowcount
+    suffix = f", match_feedback={feedback}（随 match_score 级联删除）" if feedback else ""
     print(
         f"reset derived state for {achievement_id} + {demand_id}: "
-        f"match_score={matches}, intent={intents}"
+        f"match_score={matches}, intent={intents}{suffix}"
     )
 
 
@@ -165,7 +198,7 @@ def main() -> int:
         action="store_true",
         help="dev-only rollback: delete match_score for the two objects and intent for the pair",
     )
-    parser.add_argument("--allow-non-dev", action="store_true", help="allow a database outside s2_mvp_*")
+    parser.add_argument("--allow-non-dev", action="store_true", help="deprecated: any name outside READONLY_PROTECTED_DBS is allowed now; this flag cannot override the protected list")
     args = parser.parse_args()
     if args.unbind and not (args.achievement_id or args.demand_id):
         parser.error("--unbind requires --achievement-id and/or --demand-id")

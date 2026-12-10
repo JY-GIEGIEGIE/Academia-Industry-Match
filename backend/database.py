@@ -13,11 +13,14 @@
 # ============================================================
 
 import os
+import sys
 from urllib.parse import urlparse
 
 from dotenv import load_dotenv
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
+
+from backend.db_guard import assert_writable_db, describe_protection
 
 load_dotenv()
 
@@ -26,12 +29,9 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL is not set in .env")
 
-database_name = urlparse(DATABASE_URL).path.lstrip("/")
-if not database_name.startswith("s2_mvp_"):
-    raise RuntimeError(
-        "DATABASE_URL must point to an s2_mvp_* development database; "
-        f"got {database_name or '<unknown>'}"
-    )
+# 只读保护库在这里被挡住；其余库名不再限制前缀。
+database_name = assert_writable_db(DATABASE_URL)
+print(describe_protection(), file=sys.stderr, flush=True)
 
 # SQLAlchemy requires the psycopg driver explicitly.
 if DATABASE_URL.startswith("postgresql://"):
@@ -43,7 +43,14 @@ if DATABASE_URL.startswith("postgresql://"):
 
 engine = create_engine(
     DATABASE_URL,
-    pool_pre_ping=True
+    pool_pre_ping=True,
+    # 默认的 pool_size=5 + overflow=10 只够演示：100 并发下连接池被占满，
+    # 第 16 个请求要等 30 秒才报 QueuePool 超时，表现为整个服务假死。
+    # 上限受 PostgreSQL max_connections=100 约束，50 留给 API，其余给 worker 与运维连接。
+    pool_size=20,
+    max_overflow=30,
+    pool_timeout=10,
+    pool_recycle=1800,
 )
 
 SessionLocal = sessionmaker(

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ try:  # direct script execution: python scripts/dev/create_dev_db.py
         dsn_target,
         ensure_dev_db,
         load_env,
+        protected_databases,
         redact_dsn,
     )
 except ModuleNotFoundError:  # module execution: python -m scripts.dev.create_dev_db
@@ -29,6 +31,7 @@ except ModuleNotFoundError:  # module execution: python -m scripts.dev.create_de
         dsn_target,
         ensure_dev_db,
         load_env,
+        protected_databases,
         redact_dsn,
     )
 
@@ -107,10 +110,15 @@ def preflight_hashes(paths: dict[str, Path], zip_path: Path | None) -> dict:
 def create_database(dsn: str, db_name: str, recreate: bool, allow_non_dev: bool = False) -> None:
     import psycopg  # lazy import: tests can import this module without DB deps
 
-    if recreate and not allow_non_dev and not db_name.startswith("s2_mvp_"):
+    # 库名会被拼进 CREATE/DROP DATABASE 的 DDL，必须先限制字符集。
+    if not re.fullmatch(r"[A-Za-z0-9_]+", db_name):
         raise SystemExit(
-            f"refusing to drop non-development database: {db_name} "
-            "(only s2_mvp_* may be recreated)"
+            f"refusing database name with unexpected characters: {db_name!r} "
+            "(only letters, digits and underscore are allowed)"
+        )
+    if recreate and db_name in protected_databases():
+        raise SystemExit(
+            f"refusing to drop read-only protected database: {db_name}"
         )
     target = dsn_target(dsn)
     admin = psycopg.connect(
@@ -150,7 +158,7 @@ def main() -> int:
     parser.add_argument("--dsn", default=None, help="full DSN override; database name is read from it")
     parser.add_argument("--recreate", action="store_true", help="drop and recreate the target database")
     parser.add_argument("--skip-load", action="store_true", help="only create the database")
-    parser.add_argument("--allow-non-dev", action="store_true", help="allow a database outside s2_mvp_*")
+    parser.add_argument("--allow-non-dev", action="store_true", help="deprecated: any name outside READONLY_PROTECTED_DBS is allowed now; this flag cannot override the protected list")
     parser.add_argument("--zip", type=Path, default=None, help="optional handoff zip for hash verification")
     args = parser.parse_args()
 
@@ -210,9 +218,26 @@ def main() -> int:
     result = subprocess.run(command, check=False, cwd=PROJECT_ROOT)
     if result.returncode != 0:
         return result.returncode
+
+    # 导入成功不等于结构对：把 v1 底座断言跑一遍，失败就不算建好。
+    print("\nchecking schema and counts ...", flush=True)
+    verify = subprocess.run(
+        [
+            sys.executable,
+            str(PROJECT_ROOT / "scripts" / "dev" / "check_dev_db.py"),
+            # 传 DSN 而不是库名：容器内的库名默认解析不到 db 主机
+            "--dsn", dsn,
+            "--expect-v1",
+            # 账号由下一步的 seed_demo 建，这一步还没跑
+            "--skip-users",
+        ],
+        check=False,
+        cwd=PROJECT_ROOT,
+    )
+    if verify.returncode != 0:
+        return verify.returncode
     print("\n下一步：")
     print(f"  {sys.executable} scripts/dev/seed_demo.py --db-name {db_name}")
-    print(f"  {sys.executable} scripts/dev/check_dev_db.py --db-name {db_name}")
     return 0
 
 

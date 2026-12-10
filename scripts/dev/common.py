@@ -5,11 +5,18 @@ from __future__ import annotations
 import hashlib
 import hmac
 import os
+import re
 import secrets
+import sys
 import urllib.parse
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from backend.db_guard import protected_databases  # noqa: E402  (needs sys.path first)
+
 DEFAULT_DB_NAME = "s2_mvp_20261125"
 EMBEDDING_MODEL_VERSION = "qwen3.7-text-embedding-flash-1024-v1"
 PBKDF2_ITERATIONS = 260_000
@@ -34,7 +41,7 @@ TAG_DIMENSION_COUNTS = {
 }
 EXPECTED_NEEDS_REVIEW = 61
 EXPECTED_PRIMARY_TECH_FIELDS = 300
-EXPECTED_USERS = 2
+EXPECTED_USERS = 3  # research_demo / enterprise_demo / admin_demo
 
 
 def load_env(path: Path | None = None) -> dict[str, str]:
@@ -69,34 +76,67 @@ def dsn_for_db(db_name: str, env: dict[str, str] | None = None) -> str:
 
 
 def dsn_target(dsn: str) -> dict[str, str | int | None]:
-    parsed = urllib.parse.urlsplit(dsn)
+    """Connection fields as libpq resolves them.
+
+    All fields go through conninfo: mixing urlparse for host/port with libpq for
+    dbname lets a keyword/value DSN pass the guard yet connect to localhost.
+    """
+    from psycopg.conninfo import conninfo_to_dict
+
+    info = conninfo_to_dict(dsn)
+    port = info.get("port")
     return {
-        "host": parsed.hostname,
-        "port": parsed.port,
-        "user": parsed.username,
-        "password": parsed.password,
-        "dbname": parsed.path.lstrip("/"),
+        "host": info.get("host"),
+        "port": int(port) if port else None,
+        "user": info.get("user"),
+        "password": info.get("password"),
+        "dbname": (info.get("dbname") or "").strip(),
     }
 
 
 def redact_dsn(dsn: str) -> str:
-    parsed = urllib.parse.urlsplit(dsn)
-    if not parsed.password:
-        return dsn
-    netloc = f"{parsed.username}:***@{parsed.hostname}"
-    if parsed.port:
-        netloc += f":{parsed.port}"
-    return urllib.parse.urlunsplit(parsed._replace(netloc=netloc))
+    if "://" not in dsn:
+        # keyword/value DSN：password= 的值可能带引号（可含空格），整段替换。
+        return re.sub(
+            r"(password\s*=\s*)('[^']*'|\"[^\"]*\"|\S+)",
+            r"\1***",
+            dsn,
+            flags=re.IGNORECASE,
+        )
+    # 先处理 query 里的密码，再处理 userinfo。urlsplit 认不出密码里未编码的
+    # #，所以按 @ 从右往左切，不依赖解析结果。未编码的 ? 属于畸形 DSN
+    # （? 是 query 分隔符），按标准必须百分号编码，这里不做额外猜测。
+    base, sep, query = dsn.partition("?")
+    if sep:
+        query = re.sub(
+            r"((?:^|&)(?:ssl)?password=)[^&]*",
+            r"\1***",
+            query,
+            flags=re.IGNORECASE,
+        )
+    scheme, rest = base.split("://", 1)
+    creds, at, host = rest.rpartition("@")
+    out = base
+    if at and ":" in creds:
+        user = creds.split(":", 1)[0]
+        out = f"{scheme}://{user}:***@{host}"
+    return f"{out}?{query}" if sep else out
 
 
 def ensure_dev_db(db_name: str, allow_non_dev: bool = False) -> None:
-    """Refuse to write outside s2_mvp_* unless the caller explicitly opts in."""
-    if allow_non_dev:
-        return
-    if not db_name.startswith("s2_mvp_"):
+    """Refuse to write into a read-only protected database.
+
+    The protected list always wins — no flag can write into it. `allow_non_dev`
+    is kept for callers written against the old prefix rule; the blacklist now
+    allows any non-protected name by default, so the flag no longer changes the
+    outcome.
+    """
+    del allow_non_dev
+    protected = protected_databases()
+    if db_name in protected:
         raise SystemExit(
-            f"refusing to write non-development database: {db_name} "
-            "(only s2_mvp_* is allowed; pass --allow-non-dev to override)"
+            f"refusing to write read-only protected database: {db_name} "
+            f"(protected: {', '.join(protected)})"
         )
 
 

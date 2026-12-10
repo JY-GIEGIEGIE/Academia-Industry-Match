@@ -19,6 +19,8 @@ jobs:
           pip install -r requirements.txt
       - name: Compile Python files
         run: python -m compileall -q scripts backend tests
+      - name: Repo hygiene (line endings + stale write-guard wording)
+        run: python scripts/repo_hygiene_check.py
       - name: Run Python tests
         env:
           DATABASE_URL: postgresql://aim:ci-only@127.0.0.1:5432/s2_mvp_ci_tests
@@ -36,6 +38,100 @@ jobs:
             exit 1
           fi
           echo "No .env committed."
+
+  # 直接连 service 容器而不是 compose：runner 上起完整 compose 栈成本更高，
+  # 这里只需要一个带 pgvector 的 PostgreSQL。数据量断言不跑（--skip-data-checks），
+  # 因为处理后的数据文件不在仓库里；结构与幂等断言仍然生效。
+  db-migration:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: aim
+          POSTGRES_PASSWORD: ci-only
+          POSTGRES_DB: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U aim -d postgres -h 127.0.0.1"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 10s
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      # 空库 → 初始化两次验证迁移幂等 → 结构断言。不跑 --full：处理后的
+      # 数据文件不在仓库里，全量导入链由本地验证覆盖。
+      - name: Initialize an empty database twice
+        env:
+          DSN: postgresql://aim:ci-only@127.0.0.1:5432/aim_ci
+        run: |
+          python scripts/dev/init_fresh_db.py --dsn "$DSN" --db-name aim_ci
+          python scripts/dev/init_fresh_db.py --dsn "$DSN" --db-name aim_ci
+      # 后续两步都直接调用 psql；runner 通常自带，缺失时在这里补，顺序不能放到后面。
+      - name: Ensure psql is available
+        run: |
+          if ! command -v psql >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq postgresql-client
+          fi
+      # 初始化顺序是"迁移→seed"，所以回填永远走不到；先单独验证 seed 自己置标。
+      - name: Check the seeded demo accounts are marked
+        env:
+          PGPASSWORD: ci-only
+        run: |
+          set -euo pipefail
+          actual=$(psql -h 127.0.0.1 -U aim -d aim_ci -Atc \
+            "SELECT count(*) FROM app_user WHERE is_demo \
+             AND user_id IN ('user_research_demo','user_enterprise_demo','user_admin_demo') \
+             AND username IN ('research_demo','enterprise_demo','admin_demo')")
+          echo "seeded demo accounts marked: $actual"
+          test "$actual" = "3"
+      # 回填只对"已有演示账号的存量库"有意义，单独验一次；同时放一个普通用户，
+      # 防止回填被写成全表更新。
+      - name: Prove the demo flag backfill on an existing database
+        env:
+          PGPASSWORD: ci-only
+        run: |
+          set -euo pipefail
+          psql -h 127.0.0.1 -U aim -d aim_ci -v ON_ERROR_STOP=1 -c \
+            "INSERT INTO app_user (user_id, username, password_hash, role, display_name, is_demo) \
+             VALUES ('user_ci_plain', 'ci_plain', 'x', 'researcher', 'CI Plain', false) \
+             ON CONFLICT (user_id) DO NOTHING"
+          psql -h 127.0.0.1 -U aim -d aim_ci -v ON_ERROR_STOP=1 -c \
+            "INSERT INTO app_user (user_id, username, password_hash, role, display_name, is_demo) \
+             VALUES ('user_ci_lookalike', 'ci_demo_lookalike', 'x', 'enterprise', 'CI Lookalike', false) \
+             ON CONFLICT (user_id) DO NOTHING"
+          psql -h 127.0.0.1 -U aim -d aim_ci -v ON_ERROR_STOP=1 -c \
+            "UPDATE app_user SET is_demo = false"
+          psql -h 127.0.0.1 -U aim -d aim_ci -v ON_ERROR_STOP=1 \
+            -f migrations/0007_v1_product_features.sql
+          marked=$(psql -h 127.0.0.1 -U aim -d aim_ci -Atc \
+            "SELECT count(*) FROM app_user WHERE is_demo \
+             AND user_id IN ('user_research_demo','user_enterprise_demo','user_admin_demo') \
+             AND username IN ('research_demo','enterprise_demo','admin_demo')")
+          echo "demo accounts marked after backfill: $marked"
+          test "$marked" = "3"
+          leaked=$(psql -h 127.0.0.1 -U aim -d aim_ci -Atc \
+            "SELECT count(*) FROM app_user WHERE user_id IN ('user_ci_plain','user_ci_lookalike') AND is_demo")
+          echo "non-demo accounts marked by the backfill: $leaked"
+          test "$leaked" = "0"
+          psql -h 127.0.0.1 -U aim -d aim_ci -v ON_ERROR_STOP=1 -c \
+            "DELETE FROM app_user WHERE user_id IN ('user_ci_plain','user_ci_lookalike')"
+      - name: Check the v1 schema
+        env:
+          DSN: postgresql://aim:ci-only@127.0.0.1:5432/aim_ci
+        run: |
+          python scripts/dev/check_dev_db.py --expect-v1 --skip-data-checks \
+            --dsn "$DSN" --db-name aim_ci
 
   frontend:
     runs-on: ubuntu-latest
