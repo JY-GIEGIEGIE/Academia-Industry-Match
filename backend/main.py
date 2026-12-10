@@ -37,7 +37,7 @@ from backend.database import get_db
 
 app = FastAPI(
     title="Academia-Industry Match API",
-    version="0.1.2",
+    version="0.3.0",
 )
 
 app.add_middleware(

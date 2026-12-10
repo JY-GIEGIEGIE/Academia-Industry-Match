@@ -46,7 +46,7 @@ from backend.routers.demands import (
     to_demand,
 )
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import bindparam, text
 from sqlalchemy.orm import Session
 
@@ -139,6 +139,18 @@ class MatchFeedbackRequest(BaseModel):
         max_length=300,
     )
 
+    @field_validator("reason_tags")
+    @classmethod
+    def reject_duplicate_tags(
+        cls, value: list[FeedbackReason]
+    ) -> list[FeedbackReason]:
+        if len(value) != len(set(value)):
+            raise ValueError(
+                "Duplicate reason tags are not allowed"
+            )
+        return value
+
+
 
 class MatchFeedbackData(BaseModel):
     feedback_id: str
@@ -147,6 +159,8 @@ class MatchFeedbackData(BaseModel):
     rating: FeedbackRating
     reason_tags: list[FeedbackReason]
     comment: str | None = None
+    created_at: datetime
+    updated_at: datetime
 
 
 class MatchFeedbackResponse(BaseModel):

@@ -21,6 +21,8 @@ from typing import Any, Literal
 from uuid import uuid4
 from datetime import date
 
+import pymupdf
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -44,6 +46,7 @@ CELERY_RETRY_POLICY = {
     "interval_step": 1,
     "interval_max": 3,
 }
+
 
 def error_responses(role_description: str):
     return {
@@ -138,6 +141,7 @@ class DOIImportResponse(BaseModel):
 
 class PDFImportData(BaseModel):
     source: Literal["user_pdf"] = "user_pdf"
+    type: Literal["article"] = "article"
     title_original: str
     abstract_original: str
     suggested_tech_field: str | None = None
@@ -171,6 +175,7 @@ class AchievementCreateRequest(BaseModel):
         "user_manual", "openalex", "user_pdf"
     ] = "user_manual"
 
+    source_id: str | None = None
     doi: str | None = None
     source_url: str | None = None
     publication_year: int | None = Field(
@@ -178,7 +183,14 @@ class AchievementCreateRequest(BaseModel):
         ge=1900,
         le=2100,
     )
-    type: str | None = None
+    type: Literal[
+              "article",
+              "review",
+              "preprint",
+              "patent",
+              "other",
+          ] | None = None
+    language: Literal["en", "zh", "mixed", "unknown"] | None = None
     trl: int | None = Field(default=None, ge=1, le=9)
     application_scenarios: list[str] = Field(
         default_factory=list
@@ -233,7 +245,14 @@ class DemandCreateRequest(BaseModel):
     application_scenarios: list[str] = Field(
         default_factory=list
     )
-    region: str | None = None
+    region: Literal[
+                "yangtze_delta",
+                "pearl_river_delta",
+                "beijing_tianjin_hebei",
+                "chengdu_chongqing",
+                "other",
+                "any",
+            ] | None = None
     valid_until: date | None = None
 
 
@@ -266,24 +285,24 @@ def publish_record(
 
     if record_type == "achievement":
         query = text("""
-            UPDATE achievement
-            SET publisher_user_id = :user_id,
-                published_at = now(),
-                clean_status = 'published'
-            WHERE achievement_id = :record_id
-              AND publisher_user_id IS NULL
-            RETURNING achievement_id
-        """)
+                        UPDATE achievement
+                        SET publisher_user_id = :user_id,
+                            published_at = now(),
+                            clean_status = 'published'
+                        WHERE achievement_id = :record_id
+                          AND publisher_user_id IS NULL
+                        RETURNING achievement_id
+                    """)
     elif record_type == "demand":
         query = text("""
-            UPDATE demand
-            SET publisher_user_id = :user_id,
-                published_at = now(),
-                status = 'active'
-            WHERE demand_id = :record_id
-              AND publisher_user_id IS NULL
-            RETURNING demand_id
-        """)
+                        UPDATE demand
+                        SET publisher_user_id = :user_id,
+                            published_at = now(),
+                            status = 'active'
+                        WHERE demand_id = :record_id
+                          AND publisher_user_id IS NULL
+                        RETURNING demand_id
+                    """)
     else:
         raise ValueError("Unsupported record type")
 
@@ -333,21 +352,21 @@ def publish_record(
         # 确保发布成功时始终有可恢复的匹配任务记录。
         db.execute(
             text("""
-                INSERT INTO match_dispatch (
-                    run_id,
-                    object_type,
-                    object_id,
-                    publisher_user_id,
-                    dispatch_status
-                )
-                VALUES (
-                    :run_id,
-                    :object_type,
-                    :object_id,
-                    :publisher_user_id,
-                    'pending'
-                )
-            """),
+                            INSERT INTO match_dispatch (
+                                run_id,
+                                object_type,
+                                object_id,
+                                publisher_user_id,
+                                dispatch_status
+                            )
+                            VALUES (
+                                :run_id,
+                                :object_type,
+                                :object_id,
+                                :publisher_user_id,
+                                'pending'
+                            )
+                        """),
             {
                 "run_id": run_id,
                 "object_type": record_type,
@@ -375,7 +394,6 @@ def publish_achievement(
     db: Session = Depends(get_db),
     user: dict = Depends(require_role("researcher")),
 ):
-
     run_id = publish_record(
         db=db,
         record_type="achievement",
@@ -406,7 +424,6 @@ def publish_demand(
     db: Session = Depends(get_db),
     user: dict = Depends(require_role("enterprise")),
 ):
-
     run_id = publish_record(
         db=db,
         record_type="demand",
@@ -462,6 +479,7 @@ def import_achievement_doi(
 
 MAX_PDF_SIZE = 10 * 1024 * 1024
 
+
 @router.post(
     "/achievements/import/pdf",
     response_model=PDFImportResponse,
@@ -503,10 +521,54 @@ async def import_achievement_pdf(
             detail="PDF exceeds 10 MB limit",
         )
 
+    if not content:
+        raise HTTPException(
+            status_code=422,
+            detail="PDF file is empty",
+        )
+
     if not content.startswith(b"%PDF-"):
         raise HTTPException(
-            status_code=415,
-            detail="Invalid PDF file",
+            status_code=422,
+            detail="Invalid PDF content; try DOI import or manual entry",
+        )
+
+    try:
+        with pymupdf.open(stream=content, filetype="pdf") as document:
+            if document.needs_pass:
+                raise HTTPException(
+                    status_code=422,
+                    detail="Encrypted PDF; try DOI import or manual entry",
+                )
+
+            if document.page_count == 0:
+                raise HTTPException(
+                    status_code=422,
+                    detail="PDF contains no pages; try DOI import or manual entry",
+                )
+
+            # Only inspect the first three pages, as required by v0.3.0.
+            extracted_text = "\n".join(
+                document.load_page(index).get_text("text")
+                for index in range(min(3, document.page_count))
+            )
+    except (pymupdf.FileDataError, pymupdf.EmptyFileError, RuntimeError, ValueError):
+        raise HTTPException(
+            status_code=422,
+            detail="Unreadable or corrupt PDF; try DOI import or manual entry",
+        ) from None
+
+    valid_characters = sum(
+        char.isprintable() and not char.isspace()
+        for char in extracted_text
+    )
+    if valid_characters < 100:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                "PDF has insufficient extractable text (possibly scanned); "
+                "try DOI import or manual entry"
+            ),
         )
 
     raise HTTPException(

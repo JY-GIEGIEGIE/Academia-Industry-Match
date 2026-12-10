@@ -1,8 +1,8 @@
 # S-11 后端 API 开发与运行说明
 
 > 项目：技术转化智能匹配与产学研对接系统（课题 7，G04）
-> 版本：v0.1.2
-> 日期：2026-11-28
+> 版本：v0.3.0
+> 日期：2026-12-10
 > 状态：核心 API 已实现；自动化测试通过；最新真实 HTTP 冒烟测试 176 PASS / 0 FAIL / 0 SKIP（Gate 1/Gate 2 证据，2026-11-28 至 11-29），S-13 主匹配对双端查询通过
 > 负责人：朱柔璇（BE1）
 
@@ -27,11 +27,13 @@
 | Docker Compose | 本地服务编排 |
 | pytest / pytest-cov | 自动化测试与覆盖率统计 |
 | httpx | HTTP 测试客户端 |
+| python-multipart | PDF 上传接口的 `multipart/form-data` 解析 |
+| email-validator | 注册邮箱格式校验（Pydantic `EmailStr`） |
 
 ### 1.2 模块职责
 
 - 实现统一 `/api/v1` 接口。
-- 提供 researcher 和 enterprise 两种角色的身份认证。
+- 支持 researcher、enterprise 用户认证，并兼容 S-17 新增的 admin 角色；公开注册只允许 researcher / enterprise。
 - 查询科研成果、企业需求、标签和分类信息。
 - 支持已有科研成果及企业需求的发布操作。
 - 发布成功后投递 Celery 匹配任务。
@@ -39,6 +41,7 @@
 - 支持匹配任务投递失败后的安全重试。
 - 支持合作意向创建、查询、确认、拒绝及模拟联系人访问。
 - 统一业务接口的响应格式及异常处理。
+- S-19 新增六个初始接口骨架；当前仅完成路由、请求/响应模型、权限及基础校验，合法请求尚以 `503 / 50301` 表示业务未就绪。
 
 ## 2. 项目结构
 
@@ -74,6 +77,7 @@ backend/
 - `docker-compose.yml`：PostgreSQL、Redis、API、Celery Worker 与 web（Nginx 前端）服务。
 - `migrations/0005_match_dispatch.sql`：匹配任务投递记录表。
 - `migrations/0006_reranker_scores.sql`：S-16 双分数列与 reranker 索引。
+- `migrations/0007_v1_product_features.sql`：S-17/S-19 注册、反馈等产品化数据结构扩展。
 - `tests/`：自动化测试及集成冒烟测试。
 
 ## 3. 本地运行
@@ -245,10 +249,11 @@ curl http://127.0.0.1:8000/health
 
 ### 4.1 身份认证
 
-| 方法 | 路径 | 功能 |
-|---|---|---|
-| POST | `/auth/login` | 用户登录并获取 JWT |
-| GET | `/auth/me` | 查询当前认证用户 |
+| 方法 | 路径 | 功能 | 当前状态 |
+|---|---|---|---|
+| POST | `/auth/login` | 用户登录并获取 JWT | 既有接口 |
+| GET | `/auth/me` | 查询当前认证用户 | 既有接口 |
+| POST | `/auth/register` | 自助注册科研/企业账号（公开） | **S-19 骨架** |
 
 登录请求示例：
 
@@ -269,19 +274,22 @@ Authorization: Bearer YOUR_TOKEN
 
 JWT 使用 HS256 签名，有效期为 2 小时。
 
-支持的角色为：
+角色包括 `researcher`（科研人员）、`enterprise`（企业用户）和 `admin`（管理员）；**公开注册只允许前两种角色**。
 
-- `researcher`：科研人员。
-- `enterprise`：企业用户。
+S-19 注册请求包含 `username`、`password`、`role`、`display_name`、`organization`，以及可选的 `contact_email`、`contact_phone`、`industry`、`region`。至少填写一项联系方式；邮箱、联系方式长度及行业/地区枚举按 v0.3.0 冻结契约校验。当前输入合法时仍返回 `503 / 50301`，尚未创建账号或签发 Token。
 
 ### 4.2 科研成果与企业需求
 
-| 方法 | 路径 | 功能 |
-|---|---|---|
-| GET | `/achievements` | 科研成果列表及筛选 |
-| GET | `/achievements/{achievement_id}` | 科研成果详情 |
-| GET | `/demands` | 企业需求列表及筛选 |
-| GET | `/demands/{demand_id}` | 企业需求详情 |
+| 方法 | 路径 | 功能 | 当前状态 |
+|---|---|---|---|
+| GET | `/achievements` | 科研成果列表及筛选 | 既有接口 |
+| GET | `/achievements/{achievement_id}` | 科研成果详情 | 既有接口 |
+| GET | `/demands` | 企业需求列表及筛选 | 既有接口 |
+| GET | `/demands/{demand_id}` | 企业需求详情 | 既有接口 |
+| POST | `/achievements/import/doi` | DOI 导入 OpenAlex 预填草案（researcher） | **S-19 骨架** |
+| POST | `/achievements/import/pdf` | PDF 上传及预填草案（researcher） | **S-19 骨架** |
+| POST | `/achievements/create` | 自由新建成果（researcher） | **S-19 骨架** |
+| POST | `/demands/create` | 自由新建需求（enterprise） | **S-19 骨架** |
 
 列表接口支持分页：
 
@@ -295,6 +303,8 @@ JWT 使用 HS256 签名，有效期为 2 小时。
 
 发布状态筛选支持 `all`、`unpublished` 和 `mine`。
 
+S-19 的 DOI/PDF 导入接口按契约返回**预填草案，不直接写库**；PDF 上传采用 `multipart/form-data` 字段 `file`，限制 10 MiB，非 PDF 返回 `415 / 41501`、超限返回 `413 / 41301`、无效内容返回 `422 / 42201`。当前尚未接入 OpenAlex / PDF 正文提取 / LLM；通过已有校验后返回 `503 / 50301`。`/create` 路由与既有 `POST /achievements`、`POST /demands`（存量绑定发布）为**不同入口**，当前新建接口还未落库或触发任务。
+
 ### 4.3 标签与分类
 
 | 方法 | 路径 | 功能 |
@@ -307,11 +317,12 @@ JWT 使用 HS256 签名，有效期为 2 小时。
 
 ### 4.4 匹配结果
 
-| 方法 | 路径 | 功能 |
-|---|---|---|
-| GET | `/demands/{demand_id}/matches` | 查询需求匹配的科研成果 |
-| GET | `/achievements/{achievement_id}/matches` | 查询成果匹配的企业需求 |
-| GET | `/matches/{match_id}` | 查询完整匹配详情 |
+| 方法 | 路径 | 功能 | 当前状态 |
+|---|---|---|---|
+| GET | `/demands/{demand_id}/matches` | 查询需求匹配的科研成果 | 既有接口 |
+| GET | `/achievements/{achievement_id}/matches` | 查询成果匹配的企业需求 | 既有接口 |
+| GET | `/matches/{match_id}` | 查询完整匹配详情 | 既有接口 |
+| POST | `/matches/{match_id}/feedback` | 提交匹配评价（JWT） | **S-19 骨架** |
 
 列表接口支持：
 
@@ -323,6 +334,8 @@ JWT 使用 HS256 签名，有效期为 2 小时。
 匹配详情包含评分、匹配原因、关联成果与需求摘要，以及风险、证据和模型版本等字段。
 
 匹配结果由 S-10 计算并写入数据库，S-11 仅负责查询和数据返回。
+
+S-19 反馈请求包含 `rating`（`useful` / `neutral` / `irrelevant`）、不重复的枚举数组 `reason_tags` 和可选 `comment`（最多 300 字）。目前仅校验 JWT 与请求数据，尚未持久化反馈，合法请求返回 `503 / 50301`。
 
 ## 5. 发布与异步匹配
 
@@ -351,7 +364,7 @@ JWT 使用 HS256 签名，有效期为 2 小时。
 }
 ```
 
-当前 MVP 仅支持发布数据库中已有且尚未发布的记录，不支持通过发布接口创建新业务记录或修改正文内容，因此 `updates` 必须为空对象。
+**本节仅描述兼容 v0.1.2 的存量绑定发布接口**：只支持发布数据库中已有且尚未发布的记录，`updates` 必须为空对象。自由新建使用 §4.2 的 `/achievements/create` / `/demands/create`，其 S-19 骨架暂未实现实际数据库写入。
 
 发布成功后：
 
@@ -585,6 +598,8 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 
 自动化 pytest 用例通过 `tests/conftest.py` 提供仅供 Mock 测试的 `DATABASE_URL` 和 `JWT_SECRET` 默认占位值；不需要创建名为 `s2_mvp_ci_tests` 的数据库。API 运行、真实 HTTP 冒烟和数据库集成测试则必须使用实际可访问的开发数据库。Mock 用例不验证数据库表结构、SQL 执行或迁移是否已应用。
 
+S-19 骨架测试还应覆盖六条新增路由、角色权限、请求校验、PDF 的 413/415/422、合法请求的 503、以及静态 `/create` 与 `/import` 路由优先于动态 `/{id}` 的行为。现有历史测试数字不代表 S-19 已完成功能联调。
+
 在项目根目录执行（macOS / Linux）：
 
 ```bash
@@ -754,7 +769,8 @@ docker compose ps
 
 - `data/spec/data_contract_v0.1.md`：数据契约。
 - `data/spec/taxonomy_v0.1.md`：技术分类体系。
-- `docs/02-需求分析/数据API契约_v0.1.2.md`：详细端点与数据结构说明。
+- `docs/02-需求分析/数据API契约_v0.1.2.md`：存量接口与数据结构规范。
+- `docs/02-需求分析/数据API契约增量_v0.3.0_冻结版_2026-12-09.md`：S-19 新增接口、字段校验、权限及错误码的冻结规范（以仓库内实际文件路径为准）。
 - `docs/09-项目管理/S-11_后端API集成冒烟测试报告_2026-11-28.md`：早期只读真实 API 集成测试记录。
 - `docs/09-项目管理/证据/gate2/README.md`：Gate 1/Gate 2 证据索引（176 项冒烟、双端一致性、持久化与隐私检查）。
 - `.env.example`：本地环境配置模板。
@@ -766,3 +782,4 @@ docker compose ps
 |---|---------------------------------------------------------------------------------------------------------------------------------------------------------------------|---|
 | v0.1.2（2026-11-28） | 补充 S-11 后端 API 运行与测试说明、跨平台命令；更新 Stage 3 真实 HTTP 冒烟结果为 37 PASS / 0 FAIL / 0 SKIP；确认 S-13 主匹配对双端查询与已有任务状态核查通过，保留 Mock 测试范围说明。                                         | 朱柔璇（BE1） |
 | v0.1.2（2026-11-29） | 修复：将 HTTP 异常处理器注册到 `starlette.exceptions.HTTPException`，统一未知 API 路由的 HTTP 404 响应格式为 `code=40401`、`message="Not Found"`、`data=null`；补充 HTTP 405 业务码 `40501`；同步更新 API 契约测试与文档，保持现有业务异常处理行为不变。 | 朱柔璇（BE1） |
+| v0.3.0（2026-12-10） | 在原 S-11 文档对应章节补充 S-19 六条产品 API 骨架、权限与错误处理；明确既有存量绑定接口保持兼容，以及业务实现尚未完成。 | 朱柔璇（BE1） |

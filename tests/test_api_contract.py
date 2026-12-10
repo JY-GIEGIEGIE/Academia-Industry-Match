@@ -20,16 +20,22 @@ PATHS = {
     "/health": ["get"],
     "/api/v1/auth/login": ["post"],
     "/api/v1/auth/me": ["get"],
+    "/api/v1/auth/register": ["post"],
     "/api/v1/achievements": ["get", "post"],
     "/api/v1/achievements/{achievement_id}": ["get"],
+    "/api/v1/achievements/import/doi": ["post"],
+    "/api/v1/achievements/import/pdf": ["post"],
+    "/api/v1/achievements/create": ["post"],
     "/api/v1/demands": ["get", "post"],
     "/api/v1/demands/{demand_id}": ["get"],
+    "/api/v1/demands/create": ["post"],
     "/api/v1/taxonomy": ["get"],
     "/api/v1/achievements/{achievement_id}/tags": ["get"],
     "/api/v1/demands/{demand_id}/tags": ["get"],
     "/api/v1/achievements/{achievement_id}/matches": ["get"],
     "/api/v1/demands/{demand_id}/matches": ["get"],
     "/api/v1/matches/{match_id}": ["get"],
+    "/api/v1/matches/{match_id}/feedback": ["post"],
     "/api/v1/pipeline-runs/{run_id}": ["get"],
     "/api/v1/pipeline-runs/{run_id}/retry": ["post"],
     "/api/v1/intents": ["get", "post"],
@@ -53,7 +59,7 @@ def test_required_routes(path, methods):
 
 
 def test_api_version():
-    assert app.version == "0.1.2"
+    assert app.version == "0.3.0"
 
 
 def test_retry_returns_202():
