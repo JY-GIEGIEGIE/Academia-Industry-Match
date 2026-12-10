@@ -209,11 +209,18 @@ def sha256_file(path: Path) -> str:
 
 
 def redact_dsn(dsn: str) -> str:
-    dsn = re.sub(r"(password=)[^\s]+", r"\1***", dsn)
+    # 值可能被引号包裹且含空格；整段替换，否则只抹掉前一段。
+    dsn = re.sub(
+        r"(password\s*=\s*)('[^']*'|\"[^\"]*\"|\S+)",
+        r"\1***",
+        dsn,
+        flags=re.IGNORECASE,
+    )
     if "://" not in dsn or "@" not in dsn:
         return dsn
     scheme, rest = dsn.split("://", 1)
-    creds, host = rest.split("@", 1)
+    # 密码本身可能含 @（未做百分号编码的手写 DSN 很常见），从右往左切才是 host。
+    creds, host = rest.rsplit("@", 1)
     if ":" in creds:
         user, _ = creds.split(":", 1)
         creds = f"{user}:***"
@@ -459,8 +466,8 @@ def validate_achievements(rows: list[dict[str, Any]], v: Validation) -> set[str]
                 v.error(f"{where}: duplicate DOI {normalized} (also {dois[normalized]})")
             dois[normalized] = str(achievement_id)
         year = row.get("publication_year")
-        if not isinstance(year, int) or not 2000 <= year <= 2026:
-            v.error(f"{where}: publication_year={year!r} outside 2000-2026")
+        if not isinstance(year, int) or not 1900 <= year <= 2100:
+            v.error(f"{where}: publication_year={year!r} outside 1900-2100")
         abstract = row.get("abstract_original")
         if isinstance(abstract, str) and len(abstract) < 200:
             v.warn(f"{where}: abstract shorter than 200 chars")
@@ -2144,6 +2151,20 @@ def main() -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     args = parse_args()
+
+    # 写入保护：迁移和导入都算写入，只读保护库一律拒绝。
+    # --check 是纯本地校验、不连库，不该被拦（scripts/data/README.md 的用法依赖它）。
+    if str(PROJECT_ROOT) not in sys.path:
+        sys.path.insert(0, str(PROJECT_ROOT))
+    from backend.db_guard import assert_writable_db
+
+    guard_dsn = None if args.check else (args.dsn or os.environ.get("DATABASE_URL"))
+    if guard_dsn:
+        try:
+            assert_writable_db(guard_dsn)
+        except RuntimeError as exc:
+            print(f"ERROR: {exc}", file=sys.stderr)
+            return 2
 
     if args.migrate_only:
         # Migration must work on a fresh clone with no data files present,

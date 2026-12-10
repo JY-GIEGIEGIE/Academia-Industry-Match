@@ -17,7 +17,6 @@ import os
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
-from urllib.parse import urlparse
 
 # 让 `backend.tasks` 无论从哪个 cwd 导入，都能找到 config / scripts.match / scripts.common。
 _ROOT = Path(__file__).resolve().parents[1]
@@ -26,6 +25,7 @@ for _p in (str(_ROOT), str(_DATA_SCRIPT_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
+from backend.db_guard import assert_writable_db
 from backend.services.reranker import rerank_matches, reranker_enabled
 from backend.worker import celery_app
 from config import PROCESSED_DIR
@@ -46,13 +46,11 @@ def _now() -> datetime:
 
 
 def _dsn() -> str:
-    # 第二轮演示库：由 S-12 在 docker-compose 里把 DATABASE_URL 指向开发演示库 s2_mvp_20261125。
     dsn = os.getenv("DATABASE_URL", "").strip()
     if not dsn:
-        raise RuntimeError("DATABASE_URL 未设置；匹配任务必须显式指向 s2_mvp_* 开发库")
-    database = urlparse(dsn).path.lstrip("/")
-    if not database.startswith("s2_mvp_"):
-        raise RuntimeError(f"DATABASE_URL 必须指向 s2_mvp_* 开发库，当前数据库：{database or '<unknown>'}")
+        raise RuntimeError("DATABASE_URL 未设置；匹配任务需要可写数据库")
+    # 只读保护库在这里被挡住；其余库名不再限制前缀。
+    assert_writable_db(dsn)
     return dsn
 
 

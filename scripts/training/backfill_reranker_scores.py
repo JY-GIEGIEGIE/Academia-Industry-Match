@@ -16,7 +16,6 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from urllib.parse import urlparse
 
 import psycopg
 from dotenv import load_dotenv
@@ -26,6 +25,7 @@ for extra in (str(ROOT), str(ROOT / "scripts" / "data")):
     if extra not in sys.path:
         sys.path.insert(0, extra)
 
+from backend.db_guard import assert_writable_db
 from backend.services.reranker import (
     RERANKER_MODEL_NAME,
     RERANKER_VERSION,
@@ -47,11 +47,11 @@ def _resolve_dsn(explicit: str | None) -> str:
     dsn = explicit or os.getenv("DATABASE_URL", "").strip()
     if not dsn:
         raise SystemExit("DATABASE_URL 未设置；请传 --dsn 或在 .env 配置")
-    database = urlparse(dsn).path.lstrip("/")
-    if not database.startswith("s2_mvp_"):
-        raise SystemExit(
-            f"只允许 s2_mvp_* 开发库，当前数据库：{database or '<unknown>'}"
-        )
+    # assert_writable_db 同时负责「库名缺失」与「只读保护库」两种拒绝。
+    try:
+        assert_writable_db(dsn)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from None
     return dsn
 
 
