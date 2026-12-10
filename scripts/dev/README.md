@@ -7,7 +7,7 @@ S-12 开发库与演示种子脚本。完整说明见
 # 1. 建 s2_mvp_20261125 并导入 v0.1.2
 ./.venv/Scripts/python.exe scripts/dev/create_dev_db.py --zip "D:/path/to/S-08_v0.1.2_2026-11-23.zip"
 
-# 2. 两个演示账号
+# 2. 三个演示账号
 ./.venv/Scripts/python.exe scripts/dev/seed_demo.py
 
 # 3. Gate 1 前临时绑定（仅开发态；不是最终演示状态）

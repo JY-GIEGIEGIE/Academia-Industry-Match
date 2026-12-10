@@ -26,6 +26,9 @@ Thumbs.db
 .vscode/
 .idea/
 
+# 代理协作的任务副本：约定放在仓库之外，这里兜底防止误提交
+.scratch/
+
 # Gate 1 数据库快照含 password_hash，只在本地保留
 gate1_*.sql
 
