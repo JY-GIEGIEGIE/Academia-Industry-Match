@@ -1,4 +1,4 @@
-"""Seed the two demonstration accounts, bind/unbind demo records, or reset derived demo state."""
+"""Seed the three demonstration accounts, bind/unbind demo records, or reset derived demo state."""
 
 from __future__ import annotations
 
@@ -98,7 +98,7 @@ def upsert_account(conn: psycopg.Connection, account: dict[str, str], password: 
             account["user_id"],
         ),
     )
-    print(f"updated account: {account['username']} ({account['role']})")
+    print(f"account ready: {account['username']} ({account['role']})")
 
 
 def bind_record(

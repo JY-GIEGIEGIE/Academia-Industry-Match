@@ -154,4 +154,15 @@ CREATE INDEX IF NOT EXISTS ix_achievement_review_queue
 CREATE INDEX IF NOT EXISTS ix_pipeline_run_status_started
     ON pipeline_run (status, started_at DESC);
 
+-- ---------------------------------------------------------------------------
+-- 契约 §2.1 口径回填：三个预置演示账号必须是 is_demo = true。
+-- 列默认值只覆盖新插入的行；存量库跑完本迁移后也必须满足该口径，
+-- 不能依赖随后是否执行 seed_demo（漏跑会让演示账号按真实用户披露联系方式）。
+-- 空库上这三个 user_id 尚不存在，影响 0 行；重复执行影响 0 行。
+-- ---------------------------------------------------------------------------
+UPDATE app_user
+   SET is_demo = true
+ WHERE user_id IN ('user_research_demo', 'user_enterprise_demo', 'user_admin_demo')
+   AND is_demo = false;
+
 COMMIT;

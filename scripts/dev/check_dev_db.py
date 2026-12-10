@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 
 import psycopg
@@ -54,6 +55,9 @@ def main() -> int:
                         help="require the match_dispatch table and its expected columns")
     parser.add_argument("--expect-v1", action="store_true",
                         help="require the 0007 v1.0.0 columns, table, indexes and enums")
+    parser.add_argument("--skip-data-checks", action="store_true",
+                        help="skip row counts, tag breakdown and consistency checks; "
+                             "use on an empty database")
     args = parser.parse_args()
     if args.require_binding and args.require_unbound:
         parser.error("--require-binding and --require-unbound are mutually exclusive")
@@ -65,48 +69,51 @@ def main() -> int:
         def one(sql: str, params: tuple = ()) -> int:
             return int(conn.execute(sql, params).fetchone()[0])
 
-        print("\ncounts")
-        for table, expected in EXPECTED_COUNTS.items():
-            actual = one(f"SELECT count(*) FROM {table}")
-            ok = actual == expected
-            print(f"  {table:24} {actual:>5} / {expected:<5} {'OK' if ok else 'FAIL'}")
-            if not ok:
-                failures.append(f"{table}: {actual} != {expected}")
+        if args.skip_data_checks:
+            print("\ndata checks: skipped (--skip-data-checks)")
+        else:
+            print("\ncounts")
+            for table, expected in EXPECTED_COUNTS.items():
+                actual = one(f"SELECT count(*) FROM {table}")
+                ok = actual == expected
+                print(f"  {table:24} {actual:>5} / {expected:<5} {'OK' if ok else 'FAIL'}")
+                if not ok:
+                    failures.append(f"{table}: {actual} != {expected}")
 
-        print("\ntag breakdown")
-        rows = dict(
-            conn.execute(
-                "SELECT dimension, count(*) FROM achievement_tag GROUP BY dimension"
-            ).fetchall()
-        )
-        for dimension, expected in TAG_DIMENSION_COUNTS.items():
-            actual = int(rows.get(dimension, 0))
-            ok = actual == expected
-            print(f"  {dimension:24} {actual:>5} / {expected:<5} {'OK' if ok else 'FAIL'}")
-            if not ok:
-                failures.append(f"achievement_tag.{dimension}: {actual} != {expected}")
+            print("\ntag breakdown")
+            rows = dict(
+                conn.execute(
+                    "SELECT dimension, count(*) FROM achievement_tag GROUP BY dimension"
+                ).fetchall()
+            )
+            for dimension, expected in TAG_DIMENSION_COUNTS.items():
+                actual = int(rows.get(dimension, 0))
+                ok = actual == expected
+                print(f"  {dimension:24} {actual:>5} / {expected:<5} {'OK' if ok else 'FAIL'}")
+                if not ok:
+                    failures.append(f"achievement_tag.{dimension}: {actual} != {expected}")
 
-        checks = {
-            "primary tech_field": (
-                one("SELECT count(DISTINCT achievement_id) FROM achievement_tag "
-                    "WHERE dimension = 'tech_field' AND is_primary"),
-                EXPECTED_PRIMARY_TECH_FIELDS,
-            ),
-            "needs_review": (
-                one("SELECT count(*) FROM achievement_extraction WHERE review_status = 'needs_review'"),
-                EXPECTED_NEEDS_REVIEW,
-            ),
-            "embedding dim=1024": (
-                one("SELECT count(*) FROM embedding WHERE dim = 1024"),
-                EXPECTED_COUNTS["embedding"],
-            ),
-        }
-        print("\nconsistency")
-        for label, (actual, expected) in checks.items():
-            ok = actual == expected
-            print(f"  {label:24} {actual:>5} / {expected:<5} {'OK' if ok else 'FAIL'}")
-            if not ok:
-                failures.append(f"{label}: {actual} != {expected}")
+            checks = {
+                "primary tech_field": (
+                    one("SELECT count(DISTINCT achievement_id) FROM achievement_tag "
+                        "WHERE dimension = 'tech_field' AND is_primary"),
+                    EXPECTED_PRIMARY_TECH_FIELDS,
+                ),
+                "needs_review": (
+                    one("SELECT count(*) FROM achievement_extraction WHERE review_status = 'needs_review'"),
+                    EXPECTED_NEEDS_REVIEW,
+                ),
+                "embedding dim=1024": (
+                    one("SELECT count(*) FROM embedding WHERE dim = 1024"),
+                    EXPECTED_COUNTS["embedding"],
+                ),
+            }
+            print("\nconsistency")
+            for label, (actual, expected) in checks.items():
+                ok = actual == expected
+                print(f"  {label:24} {actual:>5} / {expected:<5} {'OK' if ok else 'FAIL'}")
+                if not ok:
+                    failures.append(f"{label}: {actual} != {expected}")
 
         has_users = bool(
             conn.execute("SELECT to_regclass('public.app_user') IS NOT NULL").fetchone()[0]
@@ -114,9 +121,14 @@ def main() -> int:
         if not args.skip_users:
             users = one("SELECT count(*) FROM app_user") if has_users else 0
             note = "" if has_users else " (table missing)"
-            print(f"  {'app_user':24} {users:>5} / {EXPECTED_USERS:<5} {'OK' if users == EXPECTED_USERS else 'FAIL'}{note}")
-            if users != EXPECTED_USERS:
-                failures.append(f"app_user: {users} != {EXPECTED_USERS}")
+            # 空库上 EXPECTED_USERS 必然不满足，降级为信息项；库内已有账号时仍按
+            # 契约断言，否则 CI 用 --skip-data-checks 就再也测不到账号数。
+            if args.skip_data_checks and users == 0:
+                print(f"  {'app_user (informational)':24} {users:>5}{note}")
+            else:
+                print(f"  {'app_user':24} {users:>5} / {EXPECTED_USERS:<5} {'OK' if users == EXPECTED_USERS else 'FAIL'}{note}")
+                if users != EXPECTED_USERS:
+                    failures.append(f"app_user: {users} != {EXPECTED_USERS}")
 
         has_intent = bool(
             conn.execute("SELECT to_regclass('public.intent') IS NOT NULL").fetchone()[0]
@@ -208,47 +220,150 @@ def main() -> int:
             else:
                 print(f"  {'v1 indexes':24} {len(expected_indexes):>5} OK")
 
-            role_defs = [
-                row[0] or "" for row in conn.execute(
-                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
-                    "WHERE conrelid = 'app_user'::regclass AND contype = 'c' "
-                    "AND pg_get_constraintdef(oid) LIKE '%role%'"
-                ).fetchall()
-            ]
-            role_ok = any("'admin'" in definition for definition in role_defs)
-            print(f"  {'role allows admin':24} {'OK' if role_ok else 'FAIL':>5}")
-            if not role_ok:
-                failures.append("app_user.role: admin is not allowed")
+            # 契约 §2.1：三个预置演示账号必须是 is_demo = true，否则联系方式
+            # 披露会把它们当成真实用户。三态区分：列缺失或库内无账号 → n/a；
+            # 已有账号但演示号缺失/未标记 → FAIL。
+            demo_usernames = ("research_demo", "enterprise_demo", "admin_demo")
+            has_demo_flag = bool(
+                conn.execute(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = 'app_user' "
+                    "AND column_name = 'is_demo'"
+                ).fetchone()[0]
+            )
+            if not has_users or not has_demo_flag:
+                reason = "app_user missing" if not has_users else "is_demo missing"
+                print(f"  {'demo accounts':24} {'n/a':>5} ({reason})")
+            else:
+                total_users = one("SELECT count(*) FROM app_user")
+                demo_rows = dict(
+                    conn.execute(
+                        "SELECT username, is_demo FROM app_user WHERE username = ANY(%s)",
+                        (list(demo_usernames),),
+                    ).fetchall()
+                )
+                if not demo_rows and total_users == 0:
+                    print(f"  {'demo accounts':24} {'n/a':>5} (not seeded)")
+                elif not demo_rows:
+                    print(f"  {'demo accounts':24} FAIL (none of the three exist)")
+                    failures.append("demo accounts: none of the three exist")
+                else:
+                    missing = sorted(set(demo_usernames) - set(demo_rows))
+                    unflagged = sorted(name for name, flag in demo_rows.items() if not flag)
+                    if missing or unflagged:
+                        detail = []
+                        if missing:
+                            detail.append(f"missing: {', '.join(missing)}")
+                        if unflagged:
+                            detail.append(f"not marked: {', '.join(unflagged)}")
+                        print(f"  {'demo accounts':24} FAIL ({'; '.join(detail)})")
+                        failures.append(f"demo accounts: {'; '.join(detail)}")
+                    else:
+                        print(f"  {'demo accounts':24} {len(demo_rows):>5} OK")
 
-            source_defs = [
-                row[0] or "" for row in conn.execute(
-                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
-                    "WHERE conrelid = 'achievement'::regclass AND contype = 'c' "
-                    "AND pg_get_constraintdef(oid) LIKE '%source%'"
-                ).fetchall()
-            ]
-            source_ok = any("'user_manual'" in definition for definition in source_defs)
-            print(f"  {'source allows user':24} {'OK' if source_ok else 'FAIL':>5}")
-            if not source_ok:
-                failures.append("achievement.source: user_manual/user_pdf is not allowed")
+            if not has_users:
+                for label in ("role allows admin", "source allows user", "enterprise fk"):
+                    print(f"  {label:24} {'n/a':>5} (app_user missing)")
+            else:
+                role_defs = [
+                    row[0] or "" for row in conn.execute(
+                        "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                        "WHERE conrelid = 'app_user'::regclass AND contype = 'c' "
+                        "AND pg_get_constraintdef(oid) LIKE '%role%'"
+                    ).fetchall()
+                ]
+                role_ok = any("'admin'" in definition for definition in role_defs)
+                print(f"  {'role allows admin':24} {'OK' if role_ok else 'FAIL':>5}")
+                if not role_ok:
+                    failures.append("app_user.role: admin is not allowed")
 
-            if not args.skip_users:
-                admin_count = one("SELECT count(*) FROM app_user WHERE role = 'admin'")
-                print(f"  {'admin account':24} {admin_count:>5} {'OK' if admin_count >= 1 else 'FAIL'}")
-                if admin_count < 1:
-                    failures.append("app_user: no admin account")
+                demo_default = conn.execute(
+                    "SELECT column_default FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = 'app_user' "
+                    "AND column_name = 'is_demo'"
+                ).fetchone()
+                if demo_default is None:
+                    print(f"  {'is_demo default false':24} {'n/a':>5} (column missing)")
+                else:
+                    default_text = (demo_default[0] or "").strip()
+                    default_ok = bool(
+                        re.fullmatch(r"'?false'?(::boolean)?", default_text, re.IGNORECASE)
+                    )
+                    print(f"  {'is_demo default false':24} {'OK' if default_ok else 'FAIL':>5}")
+                    if not default_ok:
+                        failures.append("app_user.is_demo: default is not false")
 
-            fk_defs = [
-                row[0] or "" for row in conn.execute(
-                    "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
-                    "WHERE conrelid = 'app_user'::regclass AND contype = 'f' "
-                    "AND pg_get_constraintdef(oid) LIKE '%enterprise%'"
-                ).fetchall()
-            ]
-            fk_ok = any("SET NULL" in definition for definition in fk_defs)
-            print(f"  {'enterprise fk':24} {'OK' if fk_ok else 'FAIL':>5}")
-            if not fk_ok:
-                failures.append("app_user.enterprise_id: ON DELETE SET NULL missing")
+                has_achievement = bool(
+                    conn.execute(
+                        "SELECT to_regclass('public.achievement') IS NOT NULL"
+                    ).fetchone()[0]
+                )
+                if not has_achievement:
+                    print(f"  {'source allows user':24} {'n/a':>5} (achievement missing)")
+                else:
+                    source_defs = [
+                        row[0] or "" for row in conn.execute(
+                            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                            "WHERE conrelid = 'achievement'::regclass AND contype = 'c' "
+                            "AND pg_get_constraintdef(oid) LIKE '%source%'"
+                        ).fetchall()
+                    ]
+                    # 只看定义串里是否出现两个词，会被"再加一个条件"的约束绕过；
+                    # 解析出允许值集合，要求恰好等于契约规定的五个。
+                    allowed_sources: set[str] = set()
+                    for definition in source_defs:
+                        allowed_sources |= set(re.findall(r"'([^']+)'", definition))
+                    source_ok = allowed_sources == {
+                        "openalex", "arxiv", "cnipa", "user_manual", "user_pdf",
+                    }
+                    print(f"  {'source allows user':24} {'OK' if source_ok else 'FAIL':>5}")
+                    if not source_ok:
+                        failures.append(
+                            "achievement.source: allowed values are "
+                            f"{sorted(allowed_sources)}"
+                        )
+
+                    year_defs = [
+                        row[0] or "" for row in conn.execute(
+                            "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                            "WHERE conrelid = 'achievement'::regclass AND contype = 'c' "
+                            "AND pg_get_constraintdef(oid) LIKE '%publication_year%'"
+                        ).fetchall()
+                    ]
+                    # 除了两个边界，约束里不能再叠加别的条件（<>、OR、NOT），
+                    # 否则"看起来有 1900 和 2100"但仍会拒掉合法年份。
+                    year_ok = any(
+                        "1900" in definition
+                        and "2100" in definition
+                        and not re.search(r"<>|!=|\bNOT\b|\bOR\b", definition, re.IGNORECASE)
+                        for definition in year_defs
+                    )
+                    print(f"  {'year range 1900-2100':24} {'OK' if year_ok else 'FAIL':>5}")
+                    if not year_ok:
+                        failures.append(
+                            "achievement.publication_year: range is not 1900-2100"
+                        )
+
+                if not args.skip_users:
+                    if one("SELECT count(*) FROM app_user") == 0:
+                        print(f"  {'admin account':24} {'n/a':>5} (no users)")
+                    else:
+                        admin_count = one("SELECT count(*) FROM app_user WHERE role = 'admin'")
+                        print(f"  {'admin account':24} {admin_count:>5} {'OK' if admin_count >= 1 else 'FAIL'}")
+                        if admin_count < 1:
+                            failures.append("app_user: no admin account")
+
+                fk_defs = [
+                    row[0] or "" for row in conn.execute(
+                        "SELECT pg_get_constraintdef(oid) FROM pg_constraint "
+                        "WHERE conrelid = 'app_user'::regclass AND contype = 'f' "
+                        "AND pg_get_constraintdef(oid) LIKE '%enterprise%'"
+                    ).fetchall()
+                ]
+                fk_ok = any("SET NULL" in definition for definition in fk_defs)
+                print(f"  {'enterprise fk':24} {'OK' if fk_ok else 'FAIL':>5}")
+                if not fk_ok:
+                    failures.append("app_user.enterprise_id: ON DELETE SET NULL missing")
 
             if has_feedback:
                 unique_defs = [

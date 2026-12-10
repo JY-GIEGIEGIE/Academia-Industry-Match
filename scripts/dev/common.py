@@ -96,15 +96,31 @@ def dsn_target(dsn: str) -> dict[str, str | int | None]:
 
 def redact_dsn(dsn: str) -> str:
     if "://" not in dsn:
-        # keyword/value DSN 没有 netloc 可重组，直接遮 password=...
-        return re.sub(r"(password\s*=\s*)(\S+)", r"\1***", dsn, flags=re.IGNORECASE)
-    parsed = urllib.parse.urlsplit(dsn)
-    if not parsed.password:
-        return dsn
-    netloc = f"{parsed.username}:***@{parsed.hostname}"
-    if parsed.port:
-        netloc += f":{parsed.port}"
-    return urllib.parse.urlunsplit(parsed._replace(netloc=netloc))
+        # keyword/value DSN：password= 的值可能带引号（可含空格），整段替换。
+        return re.sub(
+            r"(password\s*=\s*)('[^']*'|\"[^\"]*\"|\S+)",
+            r"\1***",
+            dsn,
+            flags=re.IGNORECASE,
+        )
+    # 先处理 query 里的密码，再处理 userinfo。urlsplit 认不出密码里未编码的
+    # #，所以按 @ 从右往左切，不依赖解析结果。未编码的 ? 属于畸形 DSN
+    # （? 是 query 分隔符），按标准必须百分号编码，这里不做额外猜测。
+    base, sep, query = dsn.partition("?")
+    if sep:
+        query = re.sub(
+            r"((?:^|&)(?:ssl)?password=)[^&]*",
+            r"\1***",
+            query,
+            flags=re.IGNORECASE,
+        )
+    scheme, rest = base.split("://", 1)
+    creds, at, host = rest.rpartition("@")
+    out = base
+    if at and ":" in creds:
+        user = creds.split(":", 1)[0]
+        out = f"{scheme}://{user}:***@{host}"
+    return f"{out}?{query}" if sep else out
 
 
 def ensure_dev_db(db_name: str, allow_non_dev: bool = False) -> None:

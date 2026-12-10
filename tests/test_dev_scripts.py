@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -15,6 +16,14 @@ sys.path.insert(0, str(PROJECT_ROOT / "scripts" / "dev"))
 
 import common
 import create_dev_db
+from scripts.dev import init_fresh_db
+
+try:
+    import psycopg  # noqa: F401
+
+    HAS_PSYCOPG = True
+except ImportError:  # pragma: no cover - 取决于本地环境
+    HAS_PSYCOPG = False
 
 
 class PasswordHashTests(unittest.TestCase):
@@ -92,6 +101,7 @@ class DevDbGuardTests(unittest.TestCase):
     def test_dev_database_is_allowed(self) -> None:
         self.assertIsNone(common.ensure_dev_db("s2_mvp_20261125"))
 
+    @unittest.skipUnless(HAS_PSYCOPG, "libpq parsing needs psycopg")
     def test_dsn_target_resolves_libpq_forms(self) -> None:
         # dsn_target 取库名走 db_guard；旧的 urlsplit 会把这三种都读成安全库名
         variants = [
@@ -154,6 +164,139 @@ class PreflightTests(unittest.TestCase):
             paths = self._paths(root, digest)
             with self.assertRaises(SystemExit):
                 create_dev_db.preflight_hashes(paths, root / "missing.zip")
+
+
+class EmbeddingVersionTests(unittest.TestCase):
+    """load_db records whatever it is given, so the flag must always be set."""
+
+    def test_reads_version_from_manifest(self) -> None:
+        manifest = PROJECT_ROOT / "data" / "manifests" / "private_data_v0.1.2.json"
+        expected = json.loads(manifest.read_text(encoding="utf-8"))["embedding_model_version"]
+        self.assertEqual(init_fresh_db.embedding_model_version(), expected)
+
+    def test_falls_back_when_manifest_is_missing_or_broken(self) -> None:
+        fallback = init_fresh_db.EMBEDDING_MODEL_VERSION
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with mock.patch("sys.stderr"):
+                self.assertEqual(
+                    init_fresh_db.embedding_model_version(root / "nope.json"), fallback
+                )
+                broken = root / "broken.json"
+                broken.write_text("{not json", encoding="utf-8")
+                self.assertEqual(init_fresh_db.embedding_model_version(broken), fallback)
+                empty = root / "empty.json"
+                empty.write_text('{"embedding_model_version": "  "}', encoding="utf-8")
+                self.assertEqual(init_fresh_db.embedding_model_version(empty), fallback)
+                # 版本串会进入 SQL 字面量与报告，可疑字符一律回退。
+                weird = root / "weird.json"
+                weird.write_text(
+                    '{"embedding_model_version": "v1\\n## injected"}', encoding="utf-8"
+                )
+                self.assertEqual(init_fresh_db.embedding_model_version(weird), fallback)
+
+    def test_full_import_command_is_complete(self) -> None:
+        with mock.patch("subprocess.run") as run:
+            code = init_fresh_db.import_full_data("postgresql://aim@db:5432/x")
+        self.assertEqual(code, 0)
+        cmd = run.call_args[0][0]
+        index = cmd.index("--embedding-model-version")
+        self.assertEqual(cmd[index + 1], init_fresh_db.embedding_model_version())
+        # 硬编码而不是从 FULL_DATA_FILES 推导：否则删掉一个数据文件 flag 测试仍然通过。
+        expected_flags = {
+            "--dsn", "--dataset-version", "--report", "--import-manifest",
+            "--achievements", "--demands", "--enterprises", "--embeddings",
+            "--labeled", "--profiles", "--queries", "--pairs", "--manifest",
+        }
+        for flag in sorted(expected_flags):
+            self.assertEqual(cmd.count(flag), 1, f"{flag} should appear exactly once")
+        for position, token in enumerate(cmd[:-1]):
+            if token.startswith("--"):
+                self.assertFalse(
+                    cmd[position + 1].startswith("--"), f"{token} has no value"
+                )
+        self.assertTrue(run.call_args.kwargs["check"])
+
+    def test_full_import_failure_hides_the_dsn(self) -> None:
+        dsn = "postgresql://aim:s3cret@db:5432/x"
+        failure = subprocess.CalledProcessError(1, ["load_db.py", "--dsn", dsn])
+        with mock.patch("subprocess.run", side_effect=failure):
+            with mock.patch("sys.stdout"), mock.patch("sys.stderr") as stderr:
+                code = init_fresh_db.import_full_data(dsn)
+        self.assertEqual(code, 1)
+        printed = " ".join(str(call.args[0]) for call in stderr.write.call_args_list)
+        self.assertNotIn("s3cret", printed)
+
+
+class RedactTests(unittest.TestCase):
+    """A failure message must never echo the password."""
+
+    def test_url_password(self) -> None:
+        self.assertEqual(
+            common.redact_dsn("postgresql://u:p@h:5432/db"),
+            "postgresql://u:***@h:5432/db",
+        )
+
+    def test_query_password(self) -> None:
+        out = common.redact_dsn("postgresql://u@h/db?password=x&sslmode=require")
+        self.assertNotIn("password=x", out)
+        self.assertIn("password=***", out)
+        self.assertIn("sslmode=require", out)
+
+    def test_keyword_quoted_password(self) -> None:
+        out = common.redact_dsn("host=h user=u password='a b' dbname=db")
+        self.assertNotIn("a b", out)
+        self.assertIn("password=***", out)
+
+    def test_hash_in_password_is_masked(self) -> None:
+        # urlsplit 把未编码的 # 当 fragment，解析不出密码；按 @ 切仍要遮住。
+        out = common.redact_dsn("postgresql://u:p#ss@h/db")
+        self.assertNotIn("p#ss", out)
+        self.assertIn("***", out)
+
+
+class PasswordNoticeTests(unittest.TestCase):
+    """A rerun without --reset-password must not print a password that is not in effect."""
+
+    def test_new_accounts_get_the_password(self) -> None:
+        self.assertEqual(
+            init_fresh_db.password_notice(
+                "s3cret-pw", reset=False, created=["research_demo"], kept=[]
+            ),
+            ["  密码：s3cret-pw（新账号：research_demo）"],
+        )
+
+    def test_existing_accounts_hide_the_password(self) -> None:
+        lines = init_fresh_db.password_notice(
+            "s3cret-pw", reset=False, created=[], kept=["research_demo"]
+        )
+        joined = "\n".join(lines)
+        self.assertIn("未变更", joined)
+        self.assertIn("--reset-password", joined)
+        self.assertNotIn("s3cret-pw", joined)
+
+    def test_mixed_run_shows_password_for_new_accounts_only(self) -> None:
+        lines = init_fresh_db.password_notice(
+            "s3cret-pw", reset=False, created=["admin_demo"], kept=["research_demo"]
+        )
+        joined = "\n".join(lines)
+        self.assertIn("s3cret-pw", joined)
+        self.assertIn("新账号：admin_demo", joined)
+        self.assertIn("未变更", joined)
+
+    def test_reset_claims_reset_only_for_existing_accounts(self) -> None:
+        self.assertEqual(
+            init_fresh_db.password_notice(
+                "s3cret-pw", reset=True, created=[], kept=["research_demo"]
+            ),
+            ["  密码：s3cret-pw（已重置：research_demo）"],
+        )
+        self.assertEqual(
+            init_fresh_db.password_notice(
+                "s3cret-pw", reset=True, created=["admin_demo"], kept=[]
+            ),
+            ["  密码：s3cret-pw（新账号：admin_demo）"],
+        )
 
 
 if __name__ == "__main__":
