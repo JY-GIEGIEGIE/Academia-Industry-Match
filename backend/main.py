@@ -37,7 +37,7 @@ from backend.database import get_db
 
 app = FastAPI(
     title="Academia-Industry Match API",
-    version="0.1.2",
+    version="0.3.0",
 )
 
 app.add_middleware(
@@ -73,8 +73,11 @@ async def http_exception_handler(
         404: 40401,
         405: 40501,
         409: 40901,
+        413: 41301,
+        415: 41501,
         422: 42201,
         500: 50001,
+        502: 50201,
         503: 50301,
     }
 

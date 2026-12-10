@@ -1,0 +1,517 @@
+# ============================================================
+# S-19 产品 API 初始接口骨架测试
+#
+# 功能说明：
+# 1. 验证 S-19 六个新增 API 的路由、HTTP 方法及响应模型
+# 2. 检查用户注册参数、联系方式及行业/地区枚举校验
+# 3. 验证 JWT 身份认证与 researcher / enterprise 角色权限
+# 4. 测试 PDF 文件类型、大小、完整性及文本提取校验
+# 5. 检查成果、需求及匹配反馈的字段和枚举约束
+# 6. 验证 401 / 403 / 413 / 415 / 422 / 503 错误响应
+# 7. 检查静态路由优先级，防止被动态 /{id} 路由捕获
+# 8. 确认合法请求在业务未实现阶段返回 503 / 50301
+#
+# 测试方式：pytest + OpenAPI + TestClient（模拟数据库）
+# 测试文件：tests/test_api_skeleton.py
+# ============================================================
+
+import pytest
+import pymupdf
+
+from backend.auth import RegisterRequest
+from backend.routers.matches import MatchFeedbackRequest
+from backend.main import app
+
+PATHS = {
+    "/api/v1/auth/register": "post",
+    "/api/v1/achievements/import/doi": "post",
+    "/api/v1/achievements/import/pdf": "post",
+    "/api/v1/achievements/create": "post",
+    "/api/v1/demands/create": "post",
+    "/api/v1/matches/{match_id}/feedback": "post",
+}
+
+
+@pytest.mark.parametrize(
+    "path,method", PATHS.items()
+)
+def test_routes_exist(path, method):
+    paths = app.openapi()["paths"]
+    assert path in paths
+    assert method in paths[path]
+
+
+def test_registration_rejects_blank_name(client):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "researcher001",
+            "password": "securepassword123",
+            "role": "researcher",
+            "display_name": "   ",
+            "organization": "University",
+            "contact_email": "user@example.com",
+        },
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == 42201
+
+
+def test_registration_rejects_invalid_email(client):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "researcher001",
+            "password": "securepassword123",
+            "role": "researcher",
+            "display_name": "Test User",
+            "organization": "University",
+            "contact_email": "not-an-email",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_registration_valid_skeleton(client):
+    response = client.post(
+        "/api/v1/auth/register",
+        json={
+            "username": "researcher001",
+            "password": "securepassword123",
+            "role": "researcher",
+            "display_name": "Test User",
+            "organization": "University",
+            "contact_email": "user@example.com",
+        },
+    )
+    assert response.status_code == 503
+    assert response.json()["code"] == 50301
+
+
+def test_doi_requires_auth(client):
+    response = client.post(
+        "/api/v1/achievements/import/doi",
+        json={"doi": "10.1021/acsenergylett.1c02428"},
+    )
+    assert response.status_code == 401
+
+
+def test_doi_researcher_skeleton(researcher):
+    response = researcher.post(
+        "/api/v1/achievements/import/doi",
+        json={"doi": "10.1021/acsenergylett.1c02428"},
+    )
+    assert response.status_code == 503
+
+
+def test_doi_enterprise_forbidden(enterprise):
+    response = enterprise.post(
+        "/api/v1/achievements/import/doi",
+        json={"doi": "10.1021/acsenergylett.1c02428"},
+    )
+    assert response.status_code == 403
+
+
+def test_pdf_invalid_type(researcher):
+    response = researcher.post(
+        "/api/v1/achievements/import/pdf",
+        files={"file": (
+            "test.txt",
+            b"Hello",
+            "text/plain",
+        )},
+    )
+    assert response.status_code == 415
+    assert response.json()["code"] == 41501
+
+
+def test_pdf_invalid_content(researcher):
+    response = researcher.post(
+        "/api/v1/achievements/import/pdf",
+        files={"file": (
+            "test.pdf",
+            b"not a real PDF",
+            "application/pdf",
+        )},
+    )
+    assert response.status_code == 422
+    assert response.json()["code"] == 42201
+
+
+def test_pdf_too_large(researcher):
+    response = researcher.post(
+        "/api/v1/achievements/import/pdf",
+        files={"file": (
+            "large.pdf",
+            b"%PDF-1.4\n" + b"x" * (10 * 1024 * 1024),
+            "application/pdf",
+        )},
+    )
+    assert response.status_code == 413
+
+
+def test_achievement_create_skeleton(researcher):
+    response = researcher.post(
+        "/api/v1/achievements/create",
+        json={
+            "title_original": "Battery Technology",
+            "abstract_original": "A" * 50,
+            "primary_tech_field": "electrolyte",
+        },
+    )
+    assert response.status_code == 503
+
+
+def test_achievement_researcher_only(enterprise):
+    response = enterprise.post(
+        "/api/v1/achievements/create",
+        json={
+            "title_original": "Battery Technology",
+            "abstract_original": "A" * 50,
+            "primary_tech_field": "electrolyte",
+        },
+    )
+    assert response.status_code == 403
+
+
+def test_demand_create_skeleton(enterprise):
+    response = enterprise.post(
+        "/api/v1/demands/create",
+        json={
+            "title": "Battery Storage",
+            "pain_point": "Low efficiency",
+            "expected_solution": "Better battery system",
+            "required_trl": 6,
+            "primary_tech_field": "electrolyte",
+        },
+    )
+    assert response.status_code == 503
+
+
+def test_feedback_skeleton(researcher):
+    response = researcher.post(
+        "/api/v1/matches/match_test/feedback",
+        json={
+            "rating": "useful",
+            "reason_tags": ["trl_gap"],
+        },
+    )
+    assert response.status_code == 503
+
+
+def test_feedback_duplicate_tags(researcher):
+    response = researcher.post(
+        "/api/v1/matches/match_test/feedback",
+        json={
+            "rating": "useful",
+            "reason_tags": ["trl_gap", "trl_gap"],
+        },
+    )
+    assert response.status_code == 422
+
+
+
+def test_static_creation_routes_have_priority(
+    client, login_as
+):
+    # Test researcher endpoint
+    login_as({
+        "user_id": "test_researcher",
+        "username": "researcher_test",
+        "role": "researcher",
+        "display_name": "Test Researcher",
+    })
+
+    achievement_response = client.post(
+        "/api/v1/achievements/create",
+        json={
+            "title_original": "Battery Technology",
+            "abstract_original": "A" * 50,
+            "primary_tech_field": "electrolyte",
+        },
+    )
+
+    assert achievement_response.status_code == 503
+    assert achievement_response.json()["code"] == 50301
+
+    # Switch authentication to enterprise
+    login_as({
+        "user_id": "test_enterprise",
+        "username": "enterprise_test",
+        "role": "enterprise",
+        "display_name": "Test Enterprise",
+    })
+
+    demand_response = client.post(
+        "/api/v1/demands/create",
+        json={
+            "title": "Battery Storage",
+            "pain_point": "Low efficiency",
+            "expected_solution": "Better battery system",
+            "required_trl": 6,
+            "primary_tech_field": "electrolyte",
+        },
+    )
+
+    assert demand_response.status_code == 503
+    assert demand_response.json()["code"] == 50301
+
+
+# -------- S-19 contract regression coverage --------
+
+REGISTER_VALID = {
+    "username": "researcher001",
+    "password": "securepassword123",
+    "role": "researcher",
+    "display_name": "Test Researcher",
+    "organization": "University",
+    "contact_email": "researcher@example.com",
+}
+
+ACHIEVEMENT_VALID = {
+    "title_original": "New battery electrolyte",
+    "abstract_original": "This work develops solid-state battery electrolytes for safer batteries.",
+    "primary_tech_field": "electrolyte",
+}
+
+DEMAND_VALID = {
+    "title": "Better electrolyte production",
+    "pain_point": "Current production is too expensive",
+    "expected_solution": "A scalable electrolyte process",
+    "primary_tech_field": "electrolyte",
+    "required_trl": 5,
+}
+
+
+def assert_api_error(response, http_status):
+    """All S-19 errors must use the existing API envelope."""
+    assert response.status_code == http_status, response.text
+    body = response.json()
+    assert body["code"] == http_status * 100 + 1
+    assert isinstance(body["message"], str)
+    assert body["data"] is None
+
+
+@pytest.mark.parametrize("field", ["display_name", "organization"])
+def test_register_rejects_whitespace_required_fields(client, field):
+    assert_api_error(
+        client.post("/api/v1/auth/register", json={**REGISTER_VALID, field: "   "}),
+        422,
+    )
+
+
+@pytest.mark.parametrize("email,phone", [
+    (None, None),
+    ("", ""),
+    ("   ", "  "),
+])
+def test_register_requires_contact_method(client, email, phone):
+    assert_api_error(client.post(
+        "/api/v1/auth/register",
+        json={**REGISTER_VALID, "contact_email": email, "contact_phone": phone},
+    ), 422)
+
+
+@pytest.mark.parametrize("phone", ["12345", "1" * 33])
+def test_register_rejects_invalid_phone_length(client, phone):
+    assert_api_error(client.post(
+        "/api/v1/auth/register",
+        json={**REGISTER_VALID, "contact_email": None, "contact_phone": phone},
+    ), 422)
+
+
+@pytest.mark.parametrize("field,bad_value", [
+    ("industry", "unknown_industry"),
+    ("region", "unknown_region"),
+    ("role", "admin"),
+])
+def test_register_rejects_invalid_enum(client, field, bad_value):
+    assert_api_error(client.post(
+        "/api/v1/auth/register",
+        json={**REGISTER_VALID, field: bad_value},
+    ), 422)
+
+
+def test_register_accepts_phone_only(client):
+    assert_api_error(client.post(
+        "/api/v1/auth/register",
+        json={**REGISTER_VALID, "contact_email": "", "contact_phone": "+86 138 1234 5678"},
+    ), 503)
+
+
+def test_registration_normalizes_contact_strings():
+    request = RegisterRequest.model_validate({
+        **REGISTER_VALID,
+        "contact_email": "  researcher@example.com  ",
+        "contact_phone": "  ",
+    })
+    assert request.contact_email == "researcher@example.com"
+    assert request.contact_phone is None
+    assert request.display_name == "Test Researcher"
+
+
+@pytest.mark.parametrize("endpoint,role", [
+    ("/api/v1/achievements/import/doi", "researcher"),
+    ("/api/v1/achievements/import/pdf", "researcher"),
+    ("/api/v1/achievements/create", "researcher"),
+    ("/api/v1/demands/create", "enterprise"),
+    ("/api/v1/matches/match_test/feedback", "authenticated"),
+])
+def test_s19_protected_routes_require_auth(client, endpoint, role):
+    if endpoint.endswith("/pdf"):
+        response = client.post(endpoint, files={"file": ("test.pdf", b"%PDF-", "application/pdf")})
+    else:
+        response = client.post(endpoint, json={})
+    assert_api_error(response, 401)
+
+
+@pytest.mark.parametrize("path,body", [
+    ("/api/v1/achievements/import/doi", {"doi": "10.1000/test"}),
+    ("/api/v1/achievements/create", ACHIEVEMENT_VALID),
+])
+def test_researcher_routes_forbid_enterprise(enterprise, path, body):
+    assert_api_error(enterprise.post(path, json=body), 403)
+
+
+def test_pdf_forbids_enterprise(enterprise):
+    assert_api_error(enterprise.post(
+        "/api/v1/achievements/import/pdf",
+        files={"file": ("test.pdf", b"%PDF-", "application/pdf")},
+    ), 403)
+
+
+def test_demand_create_forbids_researcher(researcher):
+    assert_api_error(researcher.post(
+        "/api/v1/demands/create", json=DEMAND_VALID,
+    ), 403)
+
+
+@pytest.mark.parametrize("type_value", ["not_a_type", "book"])
+def test_achievement_create_rejects_invalid_type(researcher, type_value):
+    assert_api_error(researcher.post(
+        "/api/v1/achievements/create",
+        json={**ACHIEVEMENT_VALID, "type": type_value},
+    ), 422)
+
+
+def test_achievement_create_accepts_import_fields(researcher):
+    assert_api_error(researcher.post(
+        "/api/v1/achievements/create",
+        json={**ACHIEVEMENT_VALID, "source_id": "W12345", "language": "en", "type": "article"},
+    ), 503)
+
+
+def test_demand_create_rejects_invalid_region(enterprise):
+    assert_api_error(enterprise.post(
+        "/api/v1/demands/create", json={**DEMAND_VALID, "region": "mars"},
+    ), 422)
+
+
+def test_demand_create_rejects_invalid_trl(enterprise):
+    assert_api_error(enterprise.post(
+        "/api/v1/demands/create", json={**DEMAND_VALID, "required_trl": 10},
+    ), 422)
+
+
+@pytest.mark.parametrize("rating,tags", [
+    ("very_useful", []),
+    ("useful", ["invalid_reason"]),
+    ("useful", ["trl_gap", "trl_gap"]),
+])
+def test_feedback_rejects_invalid_rating_or_tags(researcher, rating, tags):
+    assert_api_error(researcher.post(
+        "/api/v1/matches/match_test/feedback",
+        json={"rating": rating, "reason_tags": tags},
+    ), 422)
+
+
+def test_feedback_rejects_overlong_comment(researcher):
+    assert_api_error(researcher.post(
+        "/api/v1/matches/match_test/feedback",
+        json={"rating": "neutral", "comment": "a" * 301},
+    ), 422)
+
+
+def test_feedback_empty_tags_allowed(researcher):
+    assert_api_error(researcher.post(
+        "/api/v1/matches/match_test/feedback",
+        json={"rating": "neutral", "reason_tags": []},
+    ), 503)
+
+
+def test_feedback_schema_rejects_duplicates_directly():
+    with pytest.raises(ValueError):
+        MatchFeedbackRequest(rating="useful", reason_tags=["trl_gap", "trl_gap"])
+
+
+def test_s19_response_schema_fields():
+    schemas = app.openapi()["components"]["schemas"]
+    assert schemas["PDFImportData"]["properties"]["type"]["default"] == "article"
+    for key in ("created_at", "updated_at"):
+        assert key in schemas["MatchFeedbackData"]["properties"]
+        assert key in schemas["MatchFeedbackData"]["required"]
+    for key in ("source_id", "language"):
+        assert key in schemas["AchievementCreateRequest"]["properties"]
+    assert "admin" not in str(schemas["RegisterRequest"]["properties"]["role"])
+    assert "admin" in str(schemas["UserResponse"]["properties"]["role"])
+
+
+def make_pdf(text=None, *, encrypted=False):
+    """Generate real PDFs in memory; no sample files or external services needed."""
+    document = pymupdf.open()
+    page = document.new_page()
+    if text:
+        page.insert_text((72, 72), text)
+    if encrypted:
+        payload = document.tobytes(
+            encryption=pymupdf.PDF_ENCRYPT_AES_256,
+            owner_pw="owner-password",
+            user_pw="user-password",
+        )
+    else:
+        payload = document.tobytes()
+    document.close()
+    return payload
+
+
+def post_pdf(client, payload, name="research.pdf", mime="application/pdf"):
+    return client.post(
+        "/api/v1/achievements/import/pdf",
+        files={"file": (name, payload, mime)},
+    )
+
+
+@pytest.mark.parametrize("payload", [b"", b"not a PDF", b"%PDF-1.4\ncorrupted data"])
+def test_pdf_empty_or_corrupt_returns_422(researcher, payload):
+    assert_api_error(post_pdf(researcher, payload), 422)
+
+
+def test_pdf_encrypted_returns_422(researcher):
+    assert_api_error(post_pdf(researcher, make_pdf("Secret content", encrypted=True)), 422)
+
+
+@pytest.mark.parametrize("text", [None, "short readable document"])
+def test_pdf_scanned_or_short_text_returns_422(researcher, text):
+    # A page with no extractable text simulates a scanned/image-only PDF.
+    assert_api_error(post_pdf(researcher, make_pdf(text)), 422)
+
+
+def test_pdf_valid_text_skeleton_returns_503(researcher):
+    # Use line breaks: insert_text does not automatically wrap a long line.
+    paragraph = "Battery electrolyte materials show measurable conductivity and cycle stability."
+    payload = make_pdf("\n".join([paragraph] * 4))
+    assert_api_error(post_pdf(researcher, payload), 503)
+
+
+@pytest.mark.parametrize("filename,mime", [
+    ("not_pdf.txt", "application/pdf"),
+    ("research.pdf", "text/plain"),
+])
+def test_pdf_rejects_wrong_filename_or_mime(researcher, filename, mime):
+    assert_api_error(post_pdf(researcher, b"%PDF-1.4", filename, mime), 415)
+
+
+def test_pdf_oversize_returns_413(researcher):
+    assert_api_error(post_pdf(
+        researcher, b"%PDF-1.4\n" + b"x" * (10 * 1024 * 1024),
+    ), 413)

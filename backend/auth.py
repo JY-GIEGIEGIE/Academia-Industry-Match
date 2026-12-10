@@ -25,8 +25,14 @@ import jwt
 from dotenv import load_dotenv
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from typing import Literal
-from pydantic import BaseModel
+from pydantic import (
+    BaseModel,
+    Field,
+    EmailStr,
+    field_validator,
+    model_validator,
+)
+from typing import Literal, Self
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -107,6 +113,102 @@ AUTH_403_RESPONSE = {
 class LoginRequest(BaseModel):
     username: str
     password: str
+
+
+
+# ---------- S-19: Registration validation ----------
+
+Industry = Literal[
+    "battery_manufacturing",
+    "material_manufacturing",
+    "ev_oem",
+    "ess_integrator",
+    "recycling",
+    "other",
+]
+
+Region = Literal[
+    "yangtze_delta",
+    "pearl_river_delta",
+    "beijing_tianjin_hebei",
+    "chengdu_chongqing",
+    "other",
+    "any",
+]
+
+
+class RegisterRequest(BaseModel):
+    username: str = Field(min_length=3, max_length=32)
+    password: str = Field(min_length=6, max_length=64)
+    role: Literal["researcher", "enterprise"]
+
+    display_name: str = Field(min_length=1)
+    organization: str = Field(min_length=1)
+
+    contact_email: EmailStr | None = None
+    contact_phone: str | None = Field(
+        default=None,
+        min_length=6,
+        max_length=32,
+    )
+
+    industry: Industry | None = None
+    region: Region | None = None
+
+    @field_validator(
+        "username",
+        "display_name",
+        "organization",
+        mode="before",
+    )
+    @classmethod
+    def strip_required_text(cls, value):
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+    @field_validator(
+        "contact_email",
+        "contact_phone",
+        mode="before",
+    )
+    @classmethod
+    def normalize_optional_contact(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
+    @model_validator(mode="after")
+    def require_contact_method(self) -> Self:
+        if (
+            self.contact_email is None
+            and self.contact_phone is None
+        ):
+            raise ValueError(
+                "At least one contact method is required"
+            )
+        return self
+
+
+
+class RegisterUserResponse(BaseModel):
+    user_id: str
+    username: str
+    role: Literal["researcher", "enterprise"]
+    display_name: str
+    organization: str
+    is_demo: bool
+
+
+class RegisterData(BaseModel):
+    token: str
+    user: RegisterUserResponse
+
+
+class RegisterResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: RegisterData
 
 
 def verify_password(password: str, stored_hash: str) -> bool:
@@ -242,3 +344,34 @@ def me(user: dict = Depends(get_current_user)):
         "message": "success",
         "data": user,
     }
+
+
+@router.post(
+    "/register",
+    response_model=RegisterResponse,
+    responses={
+        409: {
+            "model": ErrorResponse,
+            "description": "Username already exists",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Invalid registration data",
+        },
+        503: {
+            "model": ErrorResponse,
+            "description": "Registration not yet available",
+        },
+    },
+)
+def register(request: RegisterRequest):
+    """
+    Register a new researcher or enterprise user.
+
+    S-19 initial API skeleton.
+    Database persistence and token issuance are not yet implemented.
+    """
+    raise HTTPException(
+        status_code=503,
+        detail="Registration not yet available",
+    )
