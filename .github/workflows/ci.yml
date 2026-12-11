@@ -19,8 +19,11 @@ jobs:
           pip install -r requirements.txt
       - name: Compile Python files
         run: python -m compileall -q scripts backend tests
-      - name: Repo hygiene (line endings + stale write-guard wording)
-        run: python scripts/repo_hygiene_check.py
+      # 走一遍测试入口本身：--help 证明脚本可解析，hygiene 顺带跑真实检查。
+      - name: Repo hygiene through the test entry point
+        run: |
+          bash scripts/dev/test.sh --help
+          bash scripts/dev/test.sh hygiene
       - name: Run Python tests
         env:
           DATABASE_URL: postgresql://aim:ci-only@127.0.0.1:5432/s2_mvp_ci_tests
@@ -132,6 +135,15 @@ jobs:
         run: |
           python scripts/dev/check_dev_db.py --expect-v1 --skip-data-checks \
             --dsn "$DSN" --db-name aim_ci
+      # 上面几步只守住数据层；脚本自己的断言没人测，删掉一条也照样全绿。
+      # 这里复用同一个数据库服务：测试自建 aim_check_test、跑完即删，
+      # 不碰 aim_ci。DATABASE_URL 只用来定位服务器与账号。
+      - name: Test the dev database checker against broken constraints
+        env:
+          DATABASE_URL: postgresql://aim:ci-only@127.0.0.1:5432/aim_ci
+          # 库没起来时必须失败，不能整批 skip 后仍然绿。
+          REQUIRE_DB: "1"
+        run: python -m pytest -q tests/test_check_dev_db.py
 
   frontend:
     runs-on: ubuntu-latest
