@@ -327,6 +327,150 @@ class DemandCreateResponse(BaseModel):
     data: DemandCreateData
 
 
+class AchievementUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title_original: str | None = Field(default=None, min_length=1)
+    abstract_original: str | None = Field(default=None, min_length=30)
+    primary_tech_field: str | None = None
+
+
+class DemandUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1)
+    pain_point: str | None = Field(default=None, min_length=1)
+    expected_solution: str | None = Field(default=None, min_length=1)
+    required_trl: int | None = Field(default=None, ge=1, le=9)
+    primary_tech_field: str | None = None
+
+
+def validate_tech_field(code: str) -> None:
+    valid_codes = {
+        item["code"]
+        for dimension in DIMENSIONS
+        if dimension["dimension"] == "tech_field"
+        for item in dimension["values"]
+    }
+    if code not in valid_codes:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid primary technology field",
+        )
+
+
+def update_primary_tag(
+    db: Session,
+    table: str,
+    id_column: str,
+    object_id: str,
+    code: str,
+) -> None:
+    """Replace the existing primary technology tag."""
+
+    # Only use known table/column names.
+    if (table, id_column) not in {
+        ("achievement_tag", "achievement_id"),
+        ("demand_tag", "demand_id"),
+    }:
+        raise ValueError("Unsupported tag table")
+
+    db.execute(
+        text(f"""
+            DELETE FROM {table}
+            WHERE {id_column} = :object_id
+              AND dimension = 'tech_field'
+              AND is_primary = true
+        """),
+        {"object_id": object_id},
+    )
+
+    # Remove any pre-existing identical secondary tag,
+    # avoiding the UNIQUE(object_id, dimension, code) conflict.
+    db.execute(
+        text(f"""
+            DELETE FROM {table}
+            WHERE {id_column} = :object_id
+              AND dimension = 'tech_field'
+              AND code = :code
+        """),
+        {"object_id": object_id, "code": code},
+    )
+
+    db.execute(
+        text(f"""
+            INSERT INTO {table} (
+                tag_id, {id_column}, dimension, code,
+                is_primary, confidence, method, review_status
+            )
+            VALUES (
+                :tag_id, :object_id, 'tech_field', :code,
+                true, 1.0, 'human', 'approved'
+            )
+        """),
+        {
+            "tag_id": f"tag_{uuid4().hex[:12]}",
+            "object_id": object_id,
+            "code": code,
+        },
+    )
+
+
+def invalidate_and_enqueue(
+    db: Session,
+    object_type: str,
+    object_id: str,
+    user_id: str,
+) -> str:
+    """Mark old matches stale and register a new matching job."""
+
+    if object_type == "achievement":
+        query = """
+            UPDATE match_score
+            SET is_stale = true
+            WHERE achievement_id = :object_id
+        """
+    elif object_type == "demand":
+        query = """
+            UPDATE match_score
+            SET is_stale = true
+            WHERE demand_id = :object_id
+        """
+    else:
+        raise ValueError("Unsupported object type")
+
+    db.execute(text(query), {"object_id": object_id})
+
+    run_id = f"run_{uuid4().hex}"
+
+    db.execute(
+        text("""
+            INSERT INTO match_dispatch (
+                run_id,
+                object_type,
+                object_id,
+                publisher_user_id,
+                dispatch_status
+            )
+            VALUES (
+                :run_id,
+                :object_type,
+                :object_id,
+                :user_id,
+                'pending'
+            )
+        """),
+        {
+            "run_id": run_id,
+            "object_type": object_type,
+            "object_id": object_id,
+            "user_id": user_id,
+        },
+    )
+
+    return run_id
+
+
 def publish_record(
     db: Session,
     record_type: str,
@@ -1334,6 +1478,315 @@ def create_demand(
     submit_matching_job(db, run_id)
 
     # Return response
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "demand_id": demand_id,
+            "run_id": run_id,
+        },
+    }
+
+
+# ---------- S-19: Edit achievement ----------
+
+@router.put(
+    "/achievements/{achievement_id}",
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
+)
+def update_achievement(
+    achievement_id: str,
+    request: AchievementUpdateRequest,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_role("researcher")),
+):
+    changes = request.model_dump(exclude_unset=True)
+
+    if not changes:
+        raise HTTPException(
+            status_code=422,
+            detail="At least one field must be provided",
+        )
+
+    if any(value is None for value in changes.values()):
+        raise HTTPException(
+            status_code=422,
+            detail="Edited fields cannot be null",
+        )
+
+    if "primary_tech_field" in changes:
+        validate_tech_field(changes["primary_tech_field"])
+
+    try:
+        # 1. Lock and retrieve the original record
+        record = db.execute(
+            text("""
+                SELECT publisher_user_id,
+                       title_original,
+                       abstract_original,
+                       doi,
+                       source_id
+                FROM achievement
+                WHERE achievement_id = :achievement_id
+                FOR UPDATE
+            """),
+            {"achievement_id": achievement_id},
+        ).mappings().first()
+
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Achievement not found",
+            )
+
+        if record["publisher_user_id"] != user["user_id"]:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not own this achievement",
+            )
+
+        # 2. Merge updated and existing values
+        title = changes.get(
+            "title_original", record["title_original"]
+        )
+        abstract = changes.get(
+            "abstract_original", record["abstract_original"]
+        )
+
+        content = "|".join([
+            title.strip(),
+            abstract.strip(),
+            record["doi"] or "",
+            record["source_id"] or "",
+        ])
+        content_hash = hashlib.sha256(
+            content.encode("utf-8")
+        ).hexdigest()
+
+        # 3. Update achievement
+        db.execute(
+            text("""
+                UPDATE achievement
+                SET title_original = :title,
+                    abstract_original = :abstract,
+                    content_hash = :content_hash,
+                    updated_at = now()
+                WHERE achievement_id = :achievement_id
+            """),
+            {
+                "achievement_id": achievement_id,
+                "title": title,
+                "abstract": abstract,
+                "content_hash": content_hash,
+            },
+        )
+
+        # 4. Update primary technology field if requested
+        if "primary_tech_field" in changes:
+            update_primary_tag(
+                db,
+                "achievement_tag",
+                "achievement_id",
+                achievement_id,
+                changes["primary_tech_field"],
+            )
+
+        # 5. Invalidate previous matches and queue new matching
+        run_id = invalidate_and_enqueue(
+            db,
+            "achievement",
+            achievement_id,
+            user["user_id"],
+        )
+
+        # 6. Commit all changes atomically
+        db.commit()
+
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Achievement update conflict",
+        ) from exc
+
+    except Exception:
+        db.rollback()
+        raise
+
+    # 7. Submit only after commit
+    submit_matching_job(db, run_id)
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "achievement_id": achievement_id,
+            "run_id": run_id,
+        },
+    }
+
+
+# ---------- S-19: Edit demand ----------
+
+@router.put(
+    "/demands/{demand_id}",
+    responses={
+        401: {"model": ErrorResponse},
+        403: {"model": ErrorResponse},
+        404: {"model": ErrorResponse},
+        409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse},
+    },
+)
+def update_demand(
+    demand_id: str,
+    request: DemandUpdateRequest,
+    db: Session = Depends(get_db),
+    user: dict = Depends(require_role("enterprise")),
+):
+    changes = request.model_dump(exclude_unset=True)
+
+    if not changes:
+        raise HTTPException(
+            status_code=422,
+            detail="At least one field must be provided",
+        )
+
+    if any(value is None for value in changes.values()):
+        raise HTTPException(
+            status_code=422,
+            detail="Edited fields cannot be null",
+        )
+
+    if "primary_tech_field" in changes:
+        validate_tech_field(changes["primary_tech_field"])
+
+    try:
+        # 1. Lock and retrieve original demand
+        record = db.execute(
+            text("""
+                SELECT publisher_user_id,
+                       title,
+                       pain_point,
+                       expected_solution,
+                       required_trl
+                FROM demand
+                WHERE demand_id = :demand_id
+                FOR UPDATE
+            """),
+            {"demand_id": demand_id},
+        ).mappings().first()
+
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Demand not found",
+            )
+
+        if record["publisher_user_id"] != user["user_id"]:
+            raise HTTPException(
+                status_code=403,
+                detail="You do not own this demand",
+            )
+
+        # 2. Merge updated and existing values
+        title = changes.get("title", record["title"])
+        pain_point = changes.get(
+            "pain_point", record["pain_point"]
+        )
+        expected_solution = changes.get(
+            "expected_solution", record["expected_solution"]
+        )
+        required_trl = changes.get(
+            "required_trl", record["required_trl"]
+        )
+
+        content = "|".join([
+            title.strip(),
+            pain_point.strip(),
+            expected_solution.strip(),
+        ])
+        content_hash = hashlib.sha256(
+            content.encode("utf-8")
+        ).hexdigest()
+
+        # 3. Update demand
+        db.execute(
+            text("""
+                UPDATE demand
+                SET title = :title,
+                    pain_point = :pain_point,
+                    expected_solution = :expected_solution,
+                    required_trl = :required_trl,
+                    content_hash = :content_hash,
+                    updated_at = now()
+                WHERE demand_id = :demand_id
+            """),
+            {
+                "demand_id": demand_id,
+                "title": title,
+                "pain_point": pain_point,
+                "expected_solution": expected_solution,
+                "required_trl": required_trl,
+                "content_hash": content_hash,
+            },
+        )
+
+        # 4. Update primary technology field if requested
+        if "primary_tech_field" in changes:
+            update_primary_tag(
+                db,
+                "demand_tag",
+                "demand_id",
+                demand_id,
+                changes["primary_tech_field"],
+            )
+
+            db.execute(
+                text("""
+                    UPDATE demand
+                    SET tech_fields = CAST(:tech_fields AS jsonb)
+                    WHERE demand_id = :demand_id
+                """),
+                {
+                    "demand_id": demand_id,
+                    "tech_fields": json.dumps(
+                        [changes["primary_tech_field"]]
+                    ),
+                },
+            )
+
+        # 5. Invalidate old matches and register new dispatch
+        run_id = invalidate_and_enqueue(
+            db,
+            "demand",
+            demand_id,
+            user["user_id"],
+        )
+
+        # 6. Commit the transaction
+        db.commit()
+
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Demand update conflict",
+        ) from exc
+
+    except Exception:
+        db.rollback()
+        raise
+
+    # 7. Trigger matching after commit
+    submit_matching_job(db, run_id)
+
     return {
         "code": 0,
         "message": "success",
