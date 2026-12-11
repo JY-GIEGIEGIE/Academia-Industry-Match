@@ -106,23 +106,7 @@ python scripts/data/validate_thin_slice.py --version v0.1-thin
 
 `validate_thin_slice.py` 只覆盖 100 条薄切片；扩到 300—400 条后必须扩展校验（数量、6+2 子方向、100 需求、25 企业、模拟标记）。
 
-第三轮容器化后，测试与库断言走 compose：
-
-```bash
-# 完整 pytest（必须带 -v 挂载，否则容器内 conftest 找不到依赖）
-MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps \
-  -v "$(pwd -W):/app" -w /app \
-  -e DATABASE_URL="postgresql://aim:change-me-local-dev@db:5432/s2_mvp_20261125" \
-  api python -m pytest -q
-
-# 开发库 v1 断言
-MSYS_NO_PATHCONV=1 docker compose run --rm --no-deps \
-  -v "$(pwd -W):/app" -w /app api python scripts/dev/check_dev_db.py \
-  --expect-v1 --dsn "postgresql://aim:change-me-local-dev@db:5432/s2_mvp_20261125"
-
-# 仓库卫生（行尾 + 旧口径，CI 同款）
-python scripts/repo_hygiene_check.py
-```
+第三轮容器化后，测试与库断言走 `bash scripts/dev/test.sh`（`pytest` 默认 / `db` / `hygiene`；`--help` 是权威说明，默认值与常见失败见 `scripts/dev/README.md`）。CI 里 pytest 与库断言直调命令，因为挂载路径和工作目录与本地不同；卫生检查走入口（`--help` 与 `hygiene`），顺带证明入口本身能跑。
 
 新增脚本后自行补 pytest/校验，并在 PR/交接里写命令和结果。
 

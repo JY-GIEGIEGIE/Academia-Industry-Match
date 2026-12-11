@@ -14,6 +14,8 @@
 *.jsonl text eol=lf
 *.csv text eol=lf
 *.txt text eol=lf
+# shell 入口在 Git Bash 里直接执行；CRLF 会让 shebang 变成 bad interpreter
+*.sh text eol=lf
 # 迁移里有 dollar-quoted 函数体，CRLF 会被原样保留进函数，行为不可预期
 *.sql text eol=lf
 
