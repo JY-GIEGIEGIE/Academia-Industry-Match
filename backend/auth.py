@@ -20,6 +20,7 @@ import hashlib
 import hmac
 import os
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import jwt
 from dotenv import load_dotenv
@@ -35,6 +36,7 @@ from pydantic import (
 from typing import Literal, Self
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from backend.database import get_db
 
@@ -211,6 +213,25 @@ class RegisterResponse(BaseModel):
     data: RegisterData
 
 
+def hash_password(password: str) -> str:
+    """Hash a password using the existing S-12 PBKDF2 format."""
+
+    iterations = 260000
+    salt = os.urandom(16)
+
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        iterations,
+    )
+
+    return (
+        f"pbkdf2_sha256${iterations}$"
+        f"{salt.hex()}${digest.hex()}"
+    )
+
+
 def verify_password(password: str, stored_hash: str) -> bool:
     """Verify S-12's PBKDF2-SHA256 password format."""
     try:
@@ -364,14 +385,147 @@ def me(user: dict = Depends(get_current_user)):
         },
     },
 )
-def register(request: RegisterRequest):
-    """
-    Register a new researcher or enterprise user.
 
-    S-19 initial API skeleton.
-    Database persistence and token issuance are not yet implemented.
-    """
-    raise HTTPException(
-        status_code=503,
-        detail="Registration not yet available",
-    )
+def register(
+    request: RegisterRequest,
+    db: Session = Depends(get_db),
+):
+    """Register a researcher or enterprise user."""
+
+    # 1. Check username availability
+    existing = db.execute(
+        text("""
+            SELECT 1
+            FROM app_user
+            WHERE username = :username
+        """),
+        {"username": request.username},
+    ).first()
+
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Username already exists",
+        )
+
+    # 2. Prepare new identifiers
+    user_id = f"user_{uuid4().hex[:12]}"
+    enterprise_id = None
+
+    # 3. Hash password before writing anything
+    password_hash = hash_password(request.password)
+
+    try:
+        # 4. Enterprise users need a linked enterprise record
+        if request.role == "enterprise":
+            enterprise_id = f"ent_{uuid4().hex[:12]}"
+
+            db.execute(
+                text("""
+                    INSERT INTO enterprise (
+                        enterprise_id,
+                        display_name,
+                        industry,
+                        size,
+                        region,
+                        main_business,
+                        is_simulated,
+                        source_note
+                    )
+                    VALUES (
+                        :enterprise_id,
+                        :display_name,
+                        :industry,
+                        'small',
+                        :region,
+                        :main_business,
+                        false,
+                        'user_registered'
+                    )
+                """),
+                {
+                    "enterprise_id": enterprise_id,
+                    "display_name": request.organization,
+                    "industry": request.industry or "other",
+                    "region": request.region or "other",
+                    "main_business": request.organization,
+                },
+            )
+
+        # 5. Insert user and enterprise association
+        db.execute(
+            text("""
+                INSERT INTO app_user (
+                    user_id,
+                    username,
+                    password_hash,
+                    role,
+                    display_name,
+                    organization,
+                    enterprise_id,
+                    contact_email,
+                    contact_phone,
+                    is_demo
+                )
+                VALUES (
+                    :user_id,
+                    :username,
+                    :password_hash,
+                    :role,
+                    :display_name,
+                    :organization,
+                    :enterprise_id,
+                    :contact_email,
+                    :contact_phone,
+                    false
+                )
+            """),
+            {
+                "user_id": user_id,
+                "username": request.username,
+                "password_hash": password_hash,
+                "role": request.role,
+                "display_name": request.display_name,
+                "organization": request.organization,
+                "enterprise_id": enterprise_id,
+                "contact_email": (
+                    str(request.contact_email)
+                    if request.contact_email is not None
+                    else None
+                ),
+                "contact_phone": request.contact_phone,
+            },
+        )
+
+        # 6. Commit both inserts together
+        db.commit()
+
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Registration conflict",
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+    # 7. Issue token after successful commit
+    token = create_access_token(user_id)
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "token": token,
+            "user": {
+                "user_id": user_id,
+                "username": request.username,
+                "role": request.role,
+                "display_name": request.display_name,
+                "organization": request.organization,
+                "is_demo": False,
+            },
+        },
+    }

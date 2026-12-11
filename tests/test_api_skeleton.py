@@ -9,7 +9,7 @@
 # 5. 检查成果、需求及匹配反馈的字段和枚举约束
 # 6. 验证 401 / 403 / 413 / 415 / 422 / 503 错误响应
 # 7. 检查静态路由优先级，防止被动态 /{id} 路由捕获
-# 8. 确认合法请求在业务未实现阶段返回 503 / 50301
+# 8. 确认注册成功返回 200，其余未实现的接口返回 503 / 50301
 #
 # 测试方式：pytest + OpenAPI + TestClient（模拟数据库）
 # 测试文件：tests/test_api_skeleton.py
@@ -72,7 +72,8 @@ def test_registration_rejects_invalid_email(client):
     assert response.status_code == 422
 
 
-def test_registration_valid_skeleton(client):
+def test_registration_valid_returns_token(client, db):
+    db.execute.return_value.first.return_value = None
     response = client.post(
         "/api/v1/auth/register",
         json={
@@ -84,8 +85,11 @@ def test_registration_valid_skeleton(client):
             "contact_email": "user@example.com",
         },
     )
-    assert response.status_code == 503
-    assert response.json()["code"] == 50301
+    assert response.status_code == 200, response.text
+    assert response.json()["code"] == 0
+    assert response.json()["data"]["user"]["role"] == "researcher"
+    assert response.json()["data"]["token"]
+    db.commit.assert_called_once()
 
 
 def test_doi_requires_auth(client):
@@ -332,11 +336,21 @@ def test_register_rejects_invalid_enum(client, field, bad_value):
     ), 422)
 
 
-def test_register_accepts_phone_only(client):
-    assert_api_error(client.post(
+def test_register_accepts_phone_only(client, db):
+    db.execute.return_value.first.return_value = None
+    response = client.post(
         "/api/v1/auth/register",
         json={**REGISTER_VALID, "contact_email": "", "contact_phone": "+86 138 1234 5678"},
-    ), 503)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["code"] == 0
+    insert_args = [
+        call.args[1] for call in db.execute.call_args_list
+        if "INSERT INTO app_user" in str(call.args[0])
+    ]
+    assert len(insert_args) == 1
+    assert insert_args[0]["contact_email"] is None
+    assert insert_args[0]["contact_phone"] == "+86 138 1234 5678"
 
 
 def test_registration_normalizes_contact_strings():
