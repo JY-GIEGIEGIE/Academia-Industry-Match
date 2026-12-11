@@ -1,8 +1,11 @@
 #!/usr/bin/env python3
 """Celery 匹配任务（S-10）：B2 匹配 + P1 精排，幂等写 match_score，状态写 pipeline_run。
 
-幂等：任务一开始连本地测试库（DATABASE_URL）查 match_score，match_id 已存在则跳过插入；
-      插入再叠加 ON CONFLICT (match_id) DO NOTHING 兜底，防止重复执行写脏数据。
+幂等：
+  1. 已存在且非 stale 的匹配跳过，避免重复 LLM 调用。
+  2. 已存在且 stale 的匹配重新计算，并更新原 match_id。
+  3. 新匹配正常 INSERT。
+  4. 保留 match_id，避免破坏 match_feedback 外键关系。
 状态：pipeline_run.status 启动写 running，结束写 success（P1 全部成功）或 partial（P1 失败回退 B2）。
 
 依赖迁移 0003（match_score.risk/evidence 可空）；B2 阶段 risk/evidence 为 NULL，
@@ -118,10 +121,20 @@ def _set_status(
 
 
 def _existing_match_ids(conn, match_ids: list[str]) -> set[str]:
+    """Only skip matches that are already fresh."""
     if not match_ids:
         return set()
+
     with conn.cursor() as cur:
-        cur.execute("SELECT match_id FROM match_score WHERE match_id = ANY(%s)", (match_ids,))
+        cur.execute(
+            """
+            SELECT match_id
+            FROM match_score
+            WHERE match_id = ANY(%s)
+              AND is_stale = false
+            """,
+            (match_ids,),
+        )
         return {row[0] for row in cur.fetchall()}
 
 
@@ -137,7 +150,21 @@ def _insert_match(conn, m: dict) -> None:
                  reranker_score, reranker_model, reranker_version)
             VALUES
                 (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (match_id) DO NOTHING
+            ON CONFLICT (match_id) DO UPDATE SET
+                total_score = EXCLUDED.total_score,
+                tag_score = EXCLUDED.tag_score,
+                semantic_score = EXCLUDED.semantic_score,
+                llm_score = EXCLUDED.llm_score,
+                reason = EXCLUDED.reason,
+                risk = EXCLUDED.risk,
+                evidence = EXCLUDED.evidence,
+                model = EXCLUDED.model,
+                prompt_version = EXCLUDED.prompt_version,
+                reranker_score = EXCLUDED.reranker_score,
+                reranker_model = EXCLUDED.reranker_model,
+                reranker_version = EXCLUDED.reranker_version,
+                is_stale = false
+            WHERE match_score.is_stale = true
             """,
             (
                 m["match_id"], m["achievement_id"], m["demand_id"], m["total_score"],
@@ -259,7 +286,7 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
                 reranker_status,
             )
 
-        # 先查已有 match_id，再只对新增候选做 P1，避免重复 LLM 调用。
+        # 只对新增或 stale 的匹配执行 P1，避免重复 LLM 调用。
         p1_failed = _p1_rerank(new_matches, version)
 
         inserted = 0
