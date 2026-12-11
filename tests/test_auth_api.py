@@ -1,5 +1,5 @@
 # ============================================================
-# 用户身份认证与角色权限测试
+# 用户身份认证、角色权限、资料管理与密码修改测试
 
 # 功能说明：
 # 1. 验证 PBKDF2-SHA256 密码哈希校验
@@ -8,13 +8,19 @@
 # 4. 验证 researcher 与 enterprise 发布权限隔离
 # 5. 验证注册密码哈希、数据库事务、企业档案绑定与 JWT
 # 6. 验证重复用户名与并发唯一约束冲突的回滚
+# 7. 验证 GET /auth/profile 获取当前用户资料
+# 8. 验证 PATCH /auth/profile 部分更新与联系方式校验
+# 9. 验证不可修改用户 ID、角色及企业绑定关系
+# 10. 验证 POST /auth/password 的原密码和新密码校验
+# 11. 检查数据库提交、回滚及密码哈希安全性
+# 12. 验证 400 / 401 / 422 错误响应格式
 #
 # 测试方式：pytest + TestClient + MagicMock（不使用真实密码）
 # 测试文件：tests/test_auth_api.py
 # ============================================================
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 import jwt
 import pytest
@@ -24,6 +30,7 @@ from backend.auth import (
     JWT_SECRET,
     create_access_token,
     verify_password,
+    hash_password,
 )
 from tests.conftest import RESEARCHER
 
@@ -392,3 +399,408 @@ def test_register_rejects_admin_without_sql(client, db):
     assert response.status_code == 422
     assert response.json()["code"] == 42201
     db.execute.assert_not_called()
+
+
+PROFILE = {
+    "user_id": "user_research_demo",
+    "username": "research_demo",
+    "role": "researcher",
+    "display_name": "Test Researcher",
+    "organization": "Warwick University",
+    "enterprise_id": None,
+    "contact_email": "researcher@example.com",
+    "contact_phone": None,
+    "is_demo": False,
+}
+
+
+def mock_query_result(row):
+    """Create a mocked SQLAlchemy query result."""
+    result = MagicMock()
+    result.mappings.return_value.first.return_value = row
+    return result
+
+
+def assert_auth_error(response, status):
+    assert response.status_code == status, response.text
+    body = response.json()
+    assert body["code"] == status * 100 + 1
+    assert isinstance(body["message"], str)
+    assert body["data"] is None
+
+
+def test_get_profile_success(client, login_as, db):
+    login_as(RESEARCHER)
+
+    db.execute.return_value = mock_query_result(PROFILE)
+
+    response = client.get("/api/v1/auth/profile")
+
+    assert response.status_code == 200
+    body = response.json()
+
+    assert body["code"] == 0
+    assert body["message"] == "success"
+    assert body["data"] == PROFILE
+
+
+def test_get_profile_without_auth(client):
+    response = client.get("/api/v1/auth/profile")
+    assert_auth_error(response, 401)
+
+
+def test_get_profile_user_not_found(client, login_as, db):
+    login_as(RESEARCHER)
+
+    db.execute.return_value = mock_query_result(None)
+
+    response = client.get("/api/v1/auth/profile")
+
+    assert_auth_error(response, 404)
+
+
+def test_get_profile_only_current_user(client, login_as, db):
+    login_as(RESEARCHER)
+
+    db.execute.return_value = mock_query_result(PROFILE)
+
+    response = client.get("/api/v1/auth/profile")
+
+    assert response.status_code == 200
+
+    # The database lookup must use the authenticated user ID.
+    params = db.execute.call_args.args[1]
+    assert params["user_id"] == RESEARCHER["user_id"]
+
+
+def test_patch_profile_success(client, login_as, db):
+    login_as(RESEARCHER)
+
+    updated = {
+        **PROFILE,
+        "display_name": "Updated Researcher",
+    }
+
+    db.execute.side_effect = [
+        mock_query_result(PROFILE),  # SELECT ... FOR UPDATE
+        MagicMock(),                # UPDATE
+        mock_query_result(updated), # SELECT updated profile
+    ]
+
+    response = client.patch(
+        "/api/v1/auth/profile",
+        json={"display_name": "Updated Researcher"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["display_name"] == (
+        "Updated Researcher"
+    )
+
+    db.commit.assert_called_once()
+
+    # Verify the UPDATE parameters.
+    update_params = db.execute.call_args_list[1].args[1]
+    assert update_params["display_name"] == "Updated Researcher"
+    assert update_params["user_id"] == RESEARCHER["user_id"]
+
+
+def test_patch_profile_partial_update(client, login_as, db):
+    login_as(RESEARCHER)
+
+    updated = {
+        **PROFILE,
+        "organization": "New University",
+    }
+
+    db.execute.side_effect = [
+        mock_query_result(PROFILE),
+        MagicMock(),
+        mock_query_result(updated),
+    ]
+
+    response = client.patch(
+        "/api/v1/auth/profile",
+        json={"organization": "New University"},
+    )
+
+    assert response.status_code == 200, response.text
+
+    update_params = db.execute.call_args_list[1].args[1]
+
+    assert update_params["organization"] == "New University"
+    assert "display_name" not in update_params
+    assert "contact_email" not in update_params
+    assert "contact_phone" not in update_params
+
+
+def test_patch_profile_clear_one_contact(
+    client, login_as, db
+):
+    login_as(RESEARCHER)
+
+    updated = {
+        **PROFILE,
+        "contact_email": None,
+        "contact_phone": "+441234567890",
+    }
+
+    current = {
+        **PROFILE,
+        "contact_phone": "+441234567890",
+    }
+
+    db.execute.side_effect = [
+        mock_query_result(current),
+        MagicMock(),
+        mock_query_result(updated),
+    ]
+
+    response = client.patch(
+        "/api/v1/auth/profile",
+        json={"contact_email": None},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["contact_email"] is None
+
+    db.commit.assert_called_once()
+
+
+def test_patch_profile_rejects_no_contacts(
+    client, login_as, db
+):
+    login_as(RESEARCHER)
+
+    db.execute.return_value = mock_query_result(PROFILE)
+
+    response = client.patch(
+        "/api/v1/auth/profile",
+        json={"contact_email": None},
+    )
+
+    assert_auth_error(response, 422)
+
+    db.commit.assert_not_called()
+    db.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("user_id", "another_user"),
+        ("username", "another_username"),
+        ("role", "admin"),
+        ("enterprise_id", "ent_001"),
+        ("is_demo", True),
+    ],
+)
+def test_patch_profile_rejects_protected_fields(
+    client, login_as, field, value
+):
+    login_as(RESEARCHER)
+
+    response = client.patch(
+        "/api/v1/auth/profile",
+        json={field: value},
+    )
+
+    assert_auth_error(response, 422)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("display_name", "   "),
+        ("organization", ""),
+        ("contact_email", "invalid-email"),
+        ("contact_phone", "123"),
+    ],
+)
+def test_patch_profile_rejects_invalid_values(
+    client, login_as, field, value
+):
+    login_as(RESEARCHER)
+
+    response = client.patch(
+        "/api/v1/auth/profile",
+        json={field: value},
+    )
+
+    assert_auth_error(response, 422)
+
+
+def test_patch_profile_without_auth(client):
+    response = client.patch(
+        "/api/v1/auth/profile",
+        json={"display_name": "New Name"},
+    )
+
+    assert_auth_error(response, 401)
+
+
+def test_patch_profile_database_failure(
+    client, login_as, db
+):
+    login_as(RESEARCHER)
+
+    db.execute.side_effect = [
+        mock_query_result(PROFILE),
+        RuntimeError("Simulated database error"),
+    ]
+
+    # Server exceptions may be re-raised by TestClient.
+    with pytest.raises(RuntimeError):
+        client.patch(
+            "/api/v1/auth/profile",
+            json={"display_name": "New Name"},
+        )
+
+    db.rollback.assert_called_once()
+    db.commit.assert_not_called()
+
+
+def test_password_hash_roundtrip():
+    password = "newSecurePassword123"
+
+    stored_hash = hash_password(password)
+
+    assert stored_hash.startswith("pbkdf2_sha256$")
+    assert verify_password(password, stored_hash)
+    assert not verify_password("wrong", stored_hash)
+    assert password not in stored_hash
+
+
+def test_password_change_success(client, login_as, db):
+    login_as(RESEARCHER)
+
+    current_hash = make_hash("oldPassword123")
+
+    db.execute.side_effect = [
+        mock_query_result({"password_hash": current_hash}),
+        MagicMock(),
+    ]
+
+    response = client.post(
+        "/api/v1/auth/password",
+        json={
+            "current_password": "oldPassword123",
+            "new_password": "newPassword456",
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["code"] == 0
+    assert response.json()["data"] is None
+
+    db.commit.assert_called_once()
+
+    update_params = db.execute.call_args_list[1].args[1]
+    new_hash = update_params["password_hash"]
+
+    assert new_hash != current_hash
+    assert verify_password("newPassword456", new_hash)
+    assert not verify_password("oldPassword123", new_hash)
+
+
+def test_password_change_wrong_current(
+    client, login_as, db
+):
+    login_as(RESEARCHER)
+
+    db.execute.return_value = mock_query_result({
+        "password_hash": make_hash("correctPassword"),
+    })
+
+    response = client.post(
+        "/api/v1/auth/password",
+        json={
+            "current_password": "wrongPassword",
+            "new_password": "newPassword123",
+        },
+    )
+
+    assert_auth_error(response, 400)
+
+    db.commit.assert_not_called()
+    db.rollback.assert_called_once()
+
+
+def test_password_change_rejects_same_password(
+    client, login_as, db
+):
+    login_as(RESEARCHER)
+
+    db.execute.return_value = mock_query_result({
+        "password_hash": make_hash("samePassword123"),
+    })
+
+    response = client.post(
+        "/api/v1/auth/password",
+        json={
+            "current_password": "samePassword123",
+            "new_password": "samePassword123",
+        },
+    )
+
+    assert_auth_error(response, 422)
+
+    db.commit.assert_not_called()
+    db.rollback.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "new_password",
+    ["short", "x" * 65],
+)
+def test_password_change_invalid_length(
+    client, login_as, new_password
+):
+    login_as(RESEARCHER)
+
+    response = client.post(
+        "/api/v1/auth/password",
+        json={
+            "current_password": "oldPassword123",
+            "new_password": new_password,
+        },
+    )
+
+    assert_auth_error(response, 422)
+
+
+def test_password_change_without_auth(client):
+    response = client.post(
+        "/api/v1/auth/password",
+        json={
+            "current_password": "oldPassword123",
+            "new_password": "newPassword456",
+        },
+    )
+
+    assert_auth_error(response, 401)
+
+
+def test_password_change_database_failure(
+    client, login_as, db
+):
+    login_as(RESEARCHER)
+
+    db.execute.side_effect = [
+        mock_query_result({
+            "password_hash": make_hash("oldPassword123"),
+        }),
+        RuntimeError("Simulated database error"),
+    ]
+
+    with pytest.raises(RuntimeError):
+        client.post(
+            "/api/v1/auth/password",
+            json={
+                "current_password": "oldPassword123",
+                "new_password": "newPassword456",
+            },
+        )
+
+    db.rollback.assert_called_once()
+    db.commit.assert_not_called()

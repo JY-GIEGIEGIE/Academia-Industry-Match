@@ -32,6 +32,7 @@ from pydantic import (
     EmailStr,
     field_validator,
     model_validator,
+    ConfigDict,
 )
 from typing import Literal, Self
 from sqlalchemy import text
@@ -97,6 +98,7 @@ AUTH_401_RESPONSE = {
     },
 }
 
+
 AUTH_403_RESPONSE = {
     "model": ErrorResponse,
     "description": "Authenticated user lacks permission",
@@ -117,8 +119,44 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class ProfileUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-# ---------- S-19: Registration validation ----------
+    display_name: str | None = None
+    organization: str | None = None
+    contact_email: EmailStr | None = None
+    contact_phone: str | None = Field(
+        default=None,
+        min_length=6,
+        max_length=32,
+    )
+
+    @field_validator(
+        "display_name",
+        "organization",
+        mode="before",
+    )
+    @classmethod
+    def validate_required_text(cls, value):
+        if value is None:
+            return value
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise ValueError("Field cannot be blank")
+        return value
+
+    @field_validator(
+        "contact_email",
+        "contact_phone",
+        mode="before",
+    )
+    @classmethod
+    def normalize_contact(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
 
 Industry = Literal[
     "battery_manufacturing",
@@ -211,6 +249,38 @@ class RegisterResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: RegisterData
+
+
+class ProfileData(BaseModel):
+    user_id: str
+    username: str
+    role: Literal["researcher", "enterprise", "admin"]
+    display_name: str
+    organization: str
+    enterprise_id: str | None
+    contact_email: str | None
+    contact_phone: str | None
+    is_demo: bool
+
+
+class ProfileResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: ProfileData
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(
+        min_length=6,
+        max_length=64,
+    )
+
+
+class PasswordChangeResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: None = None
 
 
 def hash_password(password: str) -> str:
@@ -313,6 +383,26 @@ def require_role(role: str):
     return check_role
 
 
+def get_user_profile(db: Session, user_id: str):
+    return db.execute(
+        text("""
+            SELECT
+                user_id,
+                username,
+                role,
+                display_name,
+                organization,
+                enterprise_id,
+                contact_email,
+                contact_phone,
+                is_demo
+            FROM app_user
+            WHERE user_id = :user_id
+        """),
+        {"user_id": user_id},
+    ).mappings().first()
+
+
 @router.post(
     "/login",
     response_model=LoginResponse,
@@ -385,7 +475,6 @@ def me(user: dict = Depends(get_current_user)):
         },
     },
 )
-
 def register(
     request: RegisterRequest,
     db: Session = Depends(get_db),
@@ -528,4 +617,185 @@ def register(
                 "is_demo": False,
             },
         },
+    }
+
+
+@router.get(
+    "/profile",
+    response_model=ProfileResponse,
+    responses={401: AUTH_401_RESPONSE},
+)
+def get_profile(
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    profile = get_user_profile(db, user["user_id"])
+
+    if profile is None:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found",
+        )
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": dict(profile),
+    }
+
+
+@router.patch(
+    "/profile",
+    response_model=ProfileResponse,
+    responses={401: AUTH_401_RESPONSE},
+)
+def update_profile(
+    request: ProfileUpdateRequest,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    user_id = user["user_id"]
+
+    updates = request.model_dump(exclude_unset=True)
+
+    # Convert EmailStr values to ordinary strings if present.
+    if updates.get("contact_email") is not None:
+        updates["contact_email"] = str(updates["contact_email"])
+
+    try:
+        # Lock the current user's row to avoid concurrent contact
+        # updates bypassing the at-least-one-contact rule.
+        current = db.execute(
+            text("""
+                SELECT contact_email, contact_phone
+                FROM app_user
+                WHERE user_id = :user_id
+                FOR UPDATE
+            """),
+            {"user_id": user_id},
+        ).mappings().first()
+
+        if current is None:
+            raise HTTPException(
+                status_code=404,
+                detail="User not found",
+            )
+
+        email = updates.get(
+            "contact_email", current["contact_email"]
+        )
+        phone = updates.get(
+            "contact_phone", current["contact_phone"]
+        )
+
+        if not email and not phone:
+            raise HTTPException(
+                status_code=422,
+                detail="At least one contact method is required",
+            )
+
+        if updates:
+            allowed_fields = {
+                "display_name",
+                "organization",
+                "contact_email",
+                "contact_phone",
+            }
+
+            # Field names are selected only from a fixed whitelist.
+            assignments = ", ".join(
+                f"{field} = :{field}"
+                for field in updates
+                if field in allowed_fields
+            )
+
+            db.execute(
+                text(f"""
+                    UPDATE app_user
+                    SET {assignments}
+                    WHERE user_id = :user_id
+                """),
+                {"user_id": user_id, **updates},
+            )
+
+        profile = get_user_profile(db, user_id)
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": dict(profile),
+    }
+
+
+@router.post(
+    "/password",
+    response_model=PasswordChangeResponse,
+    responses={401: AUTH_401_RESPONSE},
+)
+def change_password(
+    request: PasswordChangeRequest,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        stored = db.execute(
+            text("""
+                SELECT password_hash
+                FROM app_user
+                WHERE user_id = :user_id
+                FOR UPDATE
+            """),
+            {"user_id": user["user_id"]},
+        ).mappings().first()
+
+        if stored is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid credentials",
+            )
+
+        if not verify_password(
+            request.current_password,
+            stored["password_hash"],
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Incorrect current password",
+            )
+
+        if request.current_password == request.new_password:
+            raise HTTPException(
+                status_code=422,
+                detail="New password must be different",
+            )
+
+        new_hash = hash_password(request.new_password)
+
+        db.execute(
+            text("""
+                UPDATE app_user
+                SET password_hash = :password_hash
+                WHERE user_id = :user_id
+            """),
+            {
+                "password_hash": new_hash,
+                "user_id": user["user_id"],
+            },
+        )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": None,
     }
