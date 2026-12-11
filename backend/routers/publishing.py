@@ -23,6 +23,11 @@ import hashlib
 import json
 from datetime import date, datetime, timedelta, timezone
 import re
+import asyncio
+import logging
+import urllib.error
+import urllib.parse
+import urllib.request
 
 from sqlalchemy.exc import IntegrityError
 import pymupdf
@@ -42,6 +47,8 @@ from backend.auth import ErrorResponse, require_role
 from backend.database import get_db
 from backend.services.match_dispatch import submit_matching_job
 from backend.routers.taxonomy import DIMENSIONS
+
+from scripts.common.llm_client import DashScopeClient, LlmClientError
 
 router = APIRouter(prefix="/api/v1", tags=["Publishing"])
 
@@ -476,6 +483,80 @@ def publish_demand(
 
 # ---------- S-19: DOI import endpoint ----------
 
+
+OPENALEX_URL = "https://api.openalex.org/works/"
+
+
+def normalize_doi(value: str) -> str:
+    doi = value.strip()
+    doi = re.sub(
+        r"^(https?://(dx\.)?doi\.org/|doi:\s*)",
+        "",
+        doi,
+        flags=re.IGNORECASE,
+    )
+    doi = urllib.parse.unquote(doi)
+
+    if not re.fullmatch(r"10\.\d{4,9}/\S+", doi):
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid DOI format",
+        )
+    return doi
+
+
+def reconstruct_abstract(index: dict | None) -> str:
+    if not index:
+        return ""
+
+    positions = {}
+    for word, offsets in index.items():
+        for position in offsets:
+            positions[position] = word
+
+    return " ".join(
+        word for _, word in sorted(positions.items())
+    )
+
+
+def fetch_openalex_work(doi: str) -> dict:
+    url = OPENALEX_URL + urllib.parse.quote(
+        f"https://doi.org/{doi}",
+        safe="",
+    )
+
+    request = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "AcademiaIndustryMatch/0.3",
+        },
+    )
+
+    try:
+        with urllib.request.urlopen(request, timeout=12) as response:
+            import json
+            return json.load(response)
+
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise HTTPException(
+                status_code=404,
+                detail="DOI not found in OpenAlex",
+            ) from exc
+
+        raise HTTPException(
+            status_code=502,
+            detail="OpenAlex request failed",
+        ) from exc
+
+    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
+        raise HTTPException(
+            status_code=502,
+            detail="OpenAlex is unavailable or returned invalid data",
+        ) from exc
+
+
 @router.post(
     "/achievements/import/doi",
     response_model=DOIImportResponse,
@@ -489,25 +570,126 @@ def publish_demand(
         503: {"model": ErrorResponse},
     },
 )
+
 def import_achievement_doi(
     request: DOIImportRequest,
     user: dict = Depends(require_role("researcher")),
 ):
     """
     Retrieve achievement metadata from OpenAlex using a DOI.
-
-    S-19 API skeleton: OpenAlex integration is pending.
-    This endpoint does not persist data.
     """
-    raise HTTPException(
-        status_code=503,
-        detail="DOI import not yet available",
+    doi = normalize_doi(request.doi)
+    work = fetch_openalex_work(doi)
+
+    source_id = str(work.get("id") or "").rsplit("/", 1)[-1]
+    title = (work.get("title") or "").strip()
+    abstract = reconstruct_abstract(
+        work.get("abstract_inverted_index")
     )
+
+    if not source_id or not title:
+        raise HTTPException(
+            status_code=502,
+            detail="OpenAlex returned incomplete metadata",
+        )
+
+    if not abstract.strip():
+        raise HTTPException(
+            status_code=422,
+            detail="OpenAlex has no abstract; use manual entry",
+        )
+
+    work_type = work.get("type") or "article"
+    allowed_types = {
+        "article", "review", "preprint", "patent", "other"
+    }
+    if work_type not in allowed_types:
+        work_type = "other"
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "source": "openalex",
+            "source_id": source_id,
+            "doi": doi,
+            "source_url": (
+                work.get("primary_location", {})
+                .get("landing_page_url")
+                if isinstance(work.get("primary_location"), dict)
+                else None
+            ) or f"https://doi.org/{doi}",
+            "title_original": title,
+            "abstract_original": abstract,
+            "publication_year": work.get("publication_year"),
+            "type": work_type,
+            "language": (
+                work.get("language")
+                if work.get("language") in {"en", "zh", "mixed", "unknown"}
+                else "unknown"
+            ),
+        },
+    }
 
 
 # ---------- S-19: PDF import endpoint ----------
 
 MAX_PDF_SIZE = 10 * 1024 * 1024
+
+
+def extract_pdf_metadata(text: str) -> dict:
+    """Extract research metadata using the shared DashScope client."""
+
+    allowed_fields = {
+        item["code"]
+        for dimension in DIMENSIONS
+        if dimension["dimension"] == "tech_field"
+        for item in dimension["values"]
+    }
+
+    prompt = f"""
+Extract structured metadata from this research paper.
+
+Return ONLY a JSON object with these fields:
+- title_original: string
+- abstract_original: string
+- suggested_tech_field: one of {sorted(allowed_fields)}, or null
+- suggested_trl: integer 1-9, or null
+- suggested_metrics: array of objects with metric information
+
+Rules:
+1. Do not invent information.
+2. Preserve the paper's original language.
+3. If a field cannot be determined, use null or [].
+4. Only use information explicitly supported by the PDF.
+
+PDF text:
+{text[:15000]}
+"""
+
+    client = DashScopeClient(
+        timeout=30,
+        max_retries=1,
+    )
+
+    result = client.chat_json(
+        [
+            {
+                "role": "system",
+                "content": "You extract scientific metadata into JSON.",
+            },
+            {
+                "role": "user",
+                "content": prompt,
+            },
+        ],
+        max_tokens=1200,
+    )
+
+    if not isinstance(result, dict):
+        raise ValueError("LLM returned an invalid object")
+
+    return result
 
 
 @router.post(
@@ -601,10 +783,75 @@ async def import_achievement_pdf(
             ),
         )
 
-    raise HTTPException(
-        status_code=503,
-        detail="PDF extraction not yet available",
-    )
+    # Extract metadata using the shared LLM client.
+    try:
+        metadata = await asyncio.to_thread(
+            extract_pdf_metadata,
+            extracted_text,
+        )
+
+    except (LlmClientError, ValueError, TimeoutError) as exc:
+        logging.getLogger(__name__).exception(
+            "PDF metadata extraction failed"
+        )
+        raise HTTPException(
+            status_code=502,
+            detail="PDF metadata extraction failed",
+        ) from exc
+
+    title = metadata.get("title_original")
+    abstract = metadata.get("abstract_original")
+
+    if not isinstance(title, str) or not title.strip():
+        raise HTTPException(
+            status_code=502,
+            detail="LLM did not return a valid title",
+        )
+
+    if not isinstance(abstract, str) or not abstract.strip():
+        raise HTTPException(
+            status_code=502,
+            detail="LLM did not return a valid abstract",
+        )
+
+    tech_field = metadata.get("suggested_tech_field")
+    valid_codes = {
+        item["code"]
+        for dimension in DIMENSIONS
+        if dimension["dimension"] == "tech_field"
+        for item in dimension["values"]
+    }
+
+    if tech_field not in valid_codes:
+        tech_field = None
+
+    trl = metadata.get("suggested_trl")
+    if type(trl) is not int or not 1 <= trl <= 9:
+        trl = None
+
+    metrics = metadata.get("suggested_metrics")
+    if not isinstance(metrics, list):
+        metrics = []
+    metrics = [
+        metric for metric in metrics
+        if isinstance(metric, dict)
+    ]
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "source": "user_pdf",
+            "type": "article",
+            "title_original": title.strip(),
+            "abstract_original": abstract.strip(),
+            "suggested_tech_field": tech_field,
+            "suggested_trl": trl,
+            "suggested_metrics": metrics,
+            "raw_excerpt": extracted_text[:2000],
+        },
+    }
+
 
 def generate_content_hash(*values: str | None) -> str:
     normalized = "|".join(

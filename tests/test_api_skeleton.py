@@ -10,6 +10,16 @@
 # 6. 验证 401 / 403 / 413 / 415 / 422 / 503 错误响应
 # 7. 检查静态路由优先级，防止被动态 /{id} 路由捕获
 # 8. 确认注册与成果/需求创建成功返回 200，未实现的接口仍返回 503 / 50301
+# 9. DOI 不存在时返回 404
+# 10. DOI 格式错误时返回 422
+# 11. OpenAlex 服务不可用时返回 502
+# 12. 验证错误响应格式
+# 13. 所有外部 API 调用均使用 Mock
+# 14. LLM 返回无效 JSON 时返回 502
+# 15. 无效技术领域建议应归一化为 null
+# 16. 无效 TRL 建议应归一化为 null
+# 17. 有效字段应正常保留
+# 18. 不调用真实 DashScope API
 #
 # 测试方式：pytest + OpenAPI + TestClient（模拟数据库）
 # 测试文件：tests/test_api_skeleton.py
@@ -19,11 +29,15 @@ import pytest
 import pymupdf
 
 from unittest.mock import patch, call
+import urllib.error
+
 from sqlalchemy.exc import IntegrityError
 
 from backend.auth import RegisterRequest
 from backend.routers.matches import MatchFeedbackRequest
 from backend.main import app
+
+from tests.conftest import RESEARCHER
 
 PATHS = {
     "/api/v1/auth/register": "post",
@@ -104,11 +118,31 @@ def test_doi_requires_auth(client):
 
 
 def test_doi_researcher_skeleton(researcher):
-    response = researcher.post(
-        "/api/v1/achievements/import/doi",
-        json={"doi": "10.1021/acsenergylett.1c02428"},
-    )
-    assert response.status_code == 503
+    from unittest.mock import patch
+
+    work = {
+        "id": "https://openalex.org/W12345",
+        "title": "Battery Technology",
+        "abstract_inverted_index": {
+            "Battery": [0],
+            "research": [1],
+        },
+        "publication_year": 2025,
+        "type": "article",
+        "language": "en",
+    }
+
+    with patch(
+        "backend.routers.publishing.fetch_openalex_work",
+        return_value=work,
+    ):
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": "10.1000/example"},
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["source_id"] == "W12345"
 
 
 def test_doi_enterprise_forbidden(enterprise):
@@ -573,12 +607,30 @@ def test_pdf_scanned_or_short_text_returns_422(researcher, text):
     assert_api_error(post_pdf(researcher, make_pdf(text)), 422)
 
 
-def test_pdf_valid_text_skeleton_returns_503(researcher):
-    # Use line breaks: insert_text does not automatically wrap a long line.
-    paragraph = "Battery electrolyte materials show measurable conductivity and cycle stability."
+def test_pdf_valid_text_returns_metadata(researcher):
+    paragraph = (
+        "Battery electrolyte materials show measurable "
+        "conductivity and cycle stability."
+    )
     payload = make_pdf("\n".join([paragraph] * 4))
-    assert_api_error(post_pdf(researcher, payload), 503)
 
+    fake_metadata = {
+        "title_original": "Battery Electrolytes",
+        "abstract_original": "Research on battery electrolyte materials.",
+        "suggested_tech_field": "electrolyte",
+        "suggested_trl": 4,
+        "suggested_metrics": [],
+    }
+
+    with patch(
+        "backend.routers.publishing.extract_pdf_metadata",
+        return_value=fake_metadata,
+    ):
+        response = post_pdf(researcher, payload)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["source"] == "user_pdf"
+    assert response.json()["data"]["suggested_trl"] == 4
 
 @pytest.mark.parametrize("filename,mime", [
     ("not_pdf.txt", "application/pdf"),
@@ -667,3 +719,169 @@ def test_demand_create_uses_legacy_demo_enterprise(enterprise, db, creation_mock
                   if "INSERT INTO demand (" in sql)
     assert params["enterprise_id"] == "ent_006"
 
+
+def test_doi_not_found_returns_404(researcher):
+    """OpenAlex 返回 404 时，接口应返回 40401。"""
+
+    error = urllib.error.HTTPError(
+        url="https://api.openalex.org/works/test",
+        code=404,
+        msg="Not Found",
+        hdrs=None,
+        fp=None,
+    )
+
+    with patch(
+        "backend.routers.publishing.urllib.request.urlopen",
+        side_effect=error,
+    ):
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": "10.1000/not-found"},
+        )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == 40401
+    assert response.json()["data"] is None
+
+
+@pytest.mark.parametrize(
+    "invalid_doi",
+    [
+        "",
+        "not-a-doi",
+        "123456",
+        "https://example.com/paper",
+        "10.invalid/test",
+        "doi:",
+    ],
+)
+def test_doi_invalid_format_returns_422(
+    researcher,
+    invalid_doi,
+):
+    """无效 DOI 应在调用 OpenAlex 前被拒绝。"""
+
+    with patch(
+        "backend.routers.publishing.fetch_openalex_work"
+    ) as mock_fetch:
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": invalid_doi},
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == 42201
+    mock_fetch.assert_not_called()
+
+
+def test_openalex_network_failure_returns_502(researcher):
+    """网络故障时返回 50201，而不是 500。"""
+
+    with patch(
+        "backend.routers.publishing.urllib.request.urlopen",
+        side_effect=urllib.error.URLError(
+            "Connection refused"
+        ),
+    ):
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": "10.1000/network-error"},
+        )
+
+    assert response.status_code == 502
+    assert response.json()["code"] == 50201
+    assert response.json()["data"] is None
+
+
+def test_openalex_bad_response_returns_502(researcher):
+    """OpenAlex 返回不完整元数据时返回 502。"""
+
+    with patch(
+        "backend.routers.publishing.fetch_openalex_work",
+        return_value={
+            "id": "https://openalex.org/W12345",
+            "title": "",
+            "abstract_inverted_index": {
+                "Battery": [0]
+            },
+        },
+    ):
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": "10.1000/bad-metadata"},
+        )
+
+    assert response.status_code == 502
+    assert response.json()["code"] == 50201
+
+
+def test_pdf_llm_invalid_json_returns_502(researcher):
+    """LLM 返回无法解析的 JSON 时返回 50201。"""
+
+    paragraph = (
+        "Battery electrolyte materials show measurable "
+        "conductivity and cycle stability."
+    )
+    payload = make_pdf("\n".join([paragraph] * 4))
+
+    with patch(
+        "backend.routers.publishing.extract_pdf_metadata",
+        side_effect=ValueError("Invalid JSON"),
+    ):
+        response = post_pdf(researcher, payload)
+
+    assert response.status_code == 502
+    assert response.json()["code"] == 50201
+    assert response.json()["data"] is None
+
+
+@pytest.mark.parametrize(
+    "tech_field,trl,expected_tech,expected_trl",
+    [
+        ("invalid_field", 5, None, 5),
+        ("electrolyte", 15, "electrolyte", None),
+        ("electrolyte", -1, "electrolyte", None),
+        ("invalid_field", "high", None, None),
+        ("electrolyte", 6, "electrolyte", 6),
+        (None, None, None, None),
+    ],
+)
+def test_pdf_invalid_suggestions_normalized(
+    researcher,
+    tech_field,
+    trl,
+    expected_tech,
+    expected_trl,
+):
+    """LLM 建议字段必须经过 taxonomy 和 TRL 范围校验。"""
+
+    paragraph = (
+        "Battery electrolyte materials show measurable "
+        "conductivity and cycle stability."
+    )
+    payload = make_pdf("\n".join([paragraph] * 4))
+
+    mock_metadata = {
+        "title_original": "Advanced Battery Electrolytes",
+        "abstract_original": (
+            "This research investigates battery "
+            "electrolyte performance and stability."
+        ),
+        "suggested_tech_field": tech_field,
+        "suggested_trl": trl,
+        "suggested_metrics": [],
+    }
+
+    with patch(
+        "backend.routers.publishing.extract_pdf_metadata",
+        return_value=mock_metadata,
+    ):
+        response = post_pdf(researcher, payload)
+
+    assert response.status_code == 200, response.text
+
+    data = response.json()["data"]
+    assert data["suggested_tech_field"] == expected_tech
+    assert data["suggested_trl"] == expected_trl
+    assert data["source"] == "user_pdf"
