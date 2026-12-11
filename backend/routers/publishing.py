@@ -19,8 +19,12 @@
 
 from typing import Any, Literal
 from uuid import uuid4
-from datetime import date
+import hashlib
+import json
+from datetime import date, datetime, timedelta, timezone
+import re
 
+from sqlalchemy.exc import IntegrityError
 import pymupdf
 
 from fastapi import (
@@ -37,6 +41,7 @@ from sqlalchemy.orm import Session
 from backend.auth import ErrorResponse, require_role
 from backend.database import get_db
 from backend.services.match_dispatch import submit_matching_job
+from backend.routers.taxonomy import DIMENSIONS
 
 router = APIRouter(prefix="/api/v1", tags=["Publishing"])
 
@@ -75,6 +80,54 @@ def error_responses(role_description: str):
             "description": "Matching queue unavailable",
         },
     }
+
+
+def generate_id(prefix: str) -> str:
+    return f"{prefix}_{uuid4().hex[:12]}"
+
+
+def content_hash(*values: str | None) -> str:
+    normalized = "|".join(
+        (value or "").strip()
+        for value in values
+    )
+
+    return hashlib.sha256(
+        normalized.encode("utf-8")
+    ).hexdigest()
+
+
+def insert_match_dispatch(
+    db: Session,
+    run_id: str,
+    object_type: str,
+    object_id: str,
+    user_id: str,
+):
+    db.execute(
+        text("""
+            INSERT INTO match_dispatch (
+                run_id,
+                object_type,
+                object_id,
+                publisher_user_id,
+                dispatch_status
+            )
+            VALUES (
+                :run_id,
+                :object_type,
+                :object_id,
+                :user_id,
+                'pending'
+            )
+        """),
+        {
+            "run_id": run_id,
+            "object_type": object_type,
+            "object_id": object_id,
+            "user_id": user_id,
+        },
+    )
 
 
 class AchievementPublishRequest(BaseModel):
@@ -350,30 +403,7 @@ def publish_record(
 
         # 同一数据库事务内保存发布状态和待投递任务。
         # 确保发布成功时始终有可恢复的匹配任务记录。
-        db.execute(
-            text("""
-                            INSERT INTO match_dispatch (
-                                run_id,
-                                object_type,
-                                object_id,
-                                publisher_user_id,
-                                dispatch_status
-                            )
-                            VALUES (
-                                :run_id,
-                                :object_type,
-                                :object_id,
-                                :publisher_user_id,
-                                'pending'
-                            )
-                        """),
-            {
-                "run_id": run_id,
-                "object_type": record_type,
-                "object_id": record_id,
-                "publisher_user_id": user_id,
-            },
-        )
+        insert_match_dispatch(db, run_id, record_type, record_id, user_id)
 
         db.commit()
 
@@ -576,6 +606,29 @@ async def import_achievement_pdf(
         detail="PDF extraction not yet available",
     )
 
+def generate_content_hash(*values: str | None) -> str:
+    normalized = "|".join(
+        (value or "").strip() for value in values
+    )
+    return hashlib.sha256(
+        normalized.encode("utf-8")
+    ).hexdigest()
+
+
+def detect_language(title: str, abstract: str) -> str:
+    combined = title + " " + abstract
+
+    chinese_count = len(re.findall(r"[\u4e00-\u9fff]", combined))
+    english_count = len(re.findall(r"[A-Za-z]", combined))
+
+    if chinese_count and english_count:
+        return "mixed"
+    if chinese_count:
+        return "zh"
+    if english_count:
+        return "en"
+    return "unknown"
+
 
 # ---------- S-19: Achievement creation endpoint ----------
 
@@ -593,19 +646,183 @@ async def import_achievement_pdf(
 )
 def create_achievement(
     request: AchievementCreateRequest,
+    db: Session = Depends(get_db),
     user: dict = Depends(require_role("researcher")),
 ):
     """
     Create a research achievement.
-
-    S-19 initial API skeleton.
-    Database persistence and matching pipeline integration
-    are not implemented yet.
     """
-    raise HTTPException(
-        status_code=503,
-        detail="Achievement creation not yet available",
+
+    from backend.routers.taxonomy import DIMENSIONS
+
+    tech_fields = next(
+        item["values"]
+        for item in DIMENSIONS
+        if item["dimension"] == "tech_field"
     )
+
+    valid_codes = {item["code"] for item in tech_fields}
+
+    if request.primary_tech_field not in valid_codes:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid primary technology field",
+        )
+
+    achievement_id = f"ach_user_{uuid4().hex[:12]}"
+    run_id = f"run_{uuid4().hex}"
+
+    if request.source_id:
+        source_id = request.source_id
+    elif request.source == "user_pdf":
+        source_id = f"pdf_{uuid4().hex[:12]}"
+    else:
+        source_id = f"manual_{uuid4().hex[:12]}"
+
+    language = request.language or detect_language(
+        request.title_original,
+        request.abstract_original,
+    )
+
+    publication_year = (
+        request.publication_year
+        if request.publication_year is not None
+        else datetime.now(timezone.utc).year
+    )
+
+    achievement_type = request.type or "other"
+    source_url = request.source_url or ""
+    doi = request.doi or None
+
+    achievement_hash = generate_content_hash(
+        request.title_original,
+        request.abstract_original,
+        doi,
+        source_id,
+    )
+
+    try:
+        # Insert achievement
+        db.execute(
+            text("""
+                INSERT INTO achievement (
+                    achievement_id,
+                    source,
+                    source_id,
+                    title_original,
+                    abstract_original,
+                    doi,
+                    source_url,
+                    publication_year,
+                    type,
+                    language,
+                    retrieved_at,
+                    content_hash,
+                    clean_status,
+                    review_status,
+                    dataset_version,
+                    publisher_user_id,
+                    published_at
+                )
+                VALUES (
+                    :achievement_id,
+                    :source,
+                    :source_id,
+                    :title_original,
+                    :abstract_original,
+                    :doi,
+                    :source_url,
+                    :publication_year,
+                    :type,
+                    :language,
+                    now(),
+                    :content_hash,
+                    'published',
+                    'pending',
+                    'v0.1.2',
+                    :user_id,
+                    now()
+                )
+            """),
+            {
+                "achievement_id": achievement_id,
+                "source": request.source,
+                "source_id": source_id,
+                "title_original": request.title_original,
+                "abstract_original": request.abstract_original,
+                "doi": doi,
+                "source_url": source_url,
+                "publication_year": publication_year,
+                "type": achievement_type,
+                "language": language,
+                "content_hash": achievement_hash,
+                "user_id": user["user_id"],
+            },
+        )
+
+        # Insert primary technology tag
+        db.execute(
+            text("""
+                INSERT INTO achievement_tag (
+                    tag_id,
+                    achievement_id,
+                    dimension,
+                    code,
+                    is_primary,
+                    confidence,
+                    method,
+                    review_status
+                )
+                VALUES (
+                    :tag_id,
+                    :achievement_id,
+                    'tech_field',
+                    :code,
+                    true,
+                    1.0,
+                    'human',
+                    'pending'
+                )
+            """),
+            {
+                "tag_id": f"tag_{uuid4().hex[:12]}",
+                "achievement_id": achievement_id,
+                "code": request.primary_tech_field,
+            },
+        )
+
+        # Insert pending match dispatch
+        insert_match_dispatch(
+            db=db,
+            run_id=run_id,
+            object_type="achievement",
+            object_id=achievement_id,
+            user_id=user["user_id"],
+        )
+
+        db.commit()
+
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Achievement creation conflict",
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+    submit_matching_job(db, run_id)
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "achievement_id": achievement_id,
+            "run_id": run_id,
+        },
+    }
 
 
 # ---------- S-19: Demand creation endpoint ----------
@@ -622,18 +839,259 @@ def create_achievement(
         503: {"model": ErrorResponse},
     },
 )
+
 def create_demand(
     request: DemandCreateRequest,
     user: dict = Depends(require_role("enterprise")),
+    db: Session = Depends(get_db),
 ):
-    """
-    Create a new enterprise technology demand.
+    """Create an enterprise demand and enqueue matching."""
 
-    S-19 initial API skeleton.
-    Database persistence and matching pipeline integration
-    are not implemented yet.
-    """
-    raise HTTPException(
-        status_code=503,
-        detail="Demand creation not yet available",
+    # Validate primary technology field
+    tech_fields = next(
+        item["values"]
+        for item in DIMENSIONS
+        if item["dimension"] == "tech_field"
     )
+    valid_codes = {item["code"] for item in tech_fields}
+
+    if request.primary_tech_field not in valid_codes:
+        raise HTTPException(
+            status_code=422,
+            detail="Invalid primary technology field",
+        )
+
+    # Prepare required fields
+    demand_id = f"dem_user_{uuid4().hex[:12]}"
+    tag_id = f"tag_{uuid4().hex[:12]}"
+    run_id = f"run_{uuid4().hex}"
+
+    valid_until = (
+        request.valid_until
+        if request.valid_until is not None
+        else date.today() + timedelta(days=90)
+    )
+
+    region = request.region or "other"
+
+    normalized_content = "|".join(
+        value.strip()
+        for value in (
+            request.title,
+            request.pain_point,
+            request.expected_solution,
+        )
+    )
+    demand_hash = hashlib.sha256(
+        normalized_content.encode("utf-8")
+    ).hexdigest()
+
+    try:
+        # Retrieve current user's enterprise association
+        account = db.execute(
+            text("""
+                SELECT enterprise_id, is_demo
+                FROM app_user
+                WHERE user_id = :user_id
+            """),
+            {"user_id": user["user_id"]},
+        ).mappings().first()
+
+        if account is None:
+            raise HTTPException(
+                status_code=404,
+                detail="User not found",
+            )
+
+        enterprise_id = account["enterprise_id"]
+
+        # Legacy demo enterprise account fallback
+        if enterprise_id is None and account["is_demo"]:
+            enterprise_id = "ent_006"
+
+        if enterprise_id is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Enterprise profile is not linked",
+            )
+
+        # Verify the referenced enterprise exists
+        enterprise_exists = db.execute(
+            text("""
+                SELECT 1
+                FROM enterprise
+                WHERE enterprise_id = :enterprise_id
+            """),
+            {"enterprise_id": enterprise_id},
+        ).first()
+
+        if enterprise_exists is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Enterprise profile does not exist",
+            )
+
+        # Insert the new demand
+        db.execute(
+            text("""
+                INSERT INTO demand (
+                    demand_id,
+                    enterprise_id,
+                    title,
+                    pain_point,
+                    expected_solution,
+                    technical_metrics,
+                    budget_range,
+                    timeline,
+                    cooperation_modes,
+                    required_trl,
+                    tech_fields,
+                    application_scenarios,
+                    region,
+                    status,
+                    valid_until,
+                    is_simulated,
+                    source_note,
+                    content_hash,
+                    dataset_version,
+                    publisher_user_id,
+                    published_at
+                )
+                VALUES (
+                    :demand_id,
+                    :enterprise_id,
+                    :title,
+                    :pain_point,
+                    :expected_solution,
+                    CAST(:technical_metrics AS jsonb),
+                    :budget_range,
+                    :timeline,
+                    CAST(:cooperation_modes AS jsonb),
+                    :required_trl,
+                    CAST(:tech_fields AS jsonb),
+                    CAST(:application_scenarios AS jsonb),
+                    :region,
+                    'active',
+                    :valid_until,
+                    false,
+                    'user_created',
+                    :content_hash,
+                    'v0.1.2',
+                    :user_id,
+                    now()
+                )
+            """),
+            {
+                "demand_id": demand_id,
+                "enterprise_id": enterprise_id,
+                "title": request.title,
+                "pain_point": request.pain_point,
+                "expected_solution": request.expected_solution,
+                "technical_metrics": json.dumps(
+                    [
+                        item.model_dump()
+                        for item in request.technical_metrics
+                    ],
+                    ensure_ascii=False,
+                ),
+                "budget_range": request.budget_range,
+                "timeline": request.timeline,
+                "cooperation_modes": json.dumps(
+                    request.cooperation_modes
+                ),
+                "required_trl": request.required_trl,
+                "tech_fields": json.dumps(
+                    [request.primary_tech_field]
+                ),
+                "application_scenarios": json.dumps(
+                    request.application_scenarios
+                ),
+                "region": region,
+                "valid_until": valid_until,
+                "content_hash": demand_hash,
+                "user_id": user["user_id"],
+            },
+        )
+
+        # Insert human-assigned primary technology tag
+        db.execute(
+            text("""
+                INSERT INTO demand_tag (
+                    tag_id,
+                    demand_id,
+                    dimension,
+                    code,
+                    is_primary,
+                    confidence,
+                    method,
+                    review_status
+                )
+                VALUES (
+                    :tag_id,
+                    :demand_id,
+                    'tech_field',
+                    :code,
+                    true,
+                    1.0,
+                    'human',
+                    'approved'
+                )
+            """),
+            {
+                "tag_id": tag_id,
+                "demand_id": demand_id,
+                "code": request.primary_tech_field,
+            },
+        )
+
+        # Insert pending matching dispatch
+        db.execute(
+            text("""
+                INSERT INTO match_dispatch (
+                    run_id,
+                    object_type,
+                    object_id,
+                    publisher_user_id,
+                    dispatch_status
+                )
+                VALUES (
+                    :run_id,
+                    'demand',
+                    :demand_id,
+                    :user_id,
+                    'pending'
+                )
+            """),
+            {
+                "run_id": run_id,
+                "demand_id": demand_id,
+                "user_id": user["user_id"],
+            },
+        )
+
+        # Commit all three inserts atomically
+        db.commit()
+
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Demand creation conflict",
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+    # Submit matching job after successful commit
+    submit_matching_job(db, run_id)
+
+    # Return response
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "demand_id": demand_id,
+            "run_id": run_id,
+        },
+    }
