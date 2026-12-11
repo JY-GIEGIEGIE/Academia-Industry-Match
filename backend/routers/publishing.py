@@ -1,20 +1,26 @@
 # ============================================================
-# 科研成果与企业需求发布 API
+# 科研成果与企业需求发布、新建、导入和编辑 API（v0.3.0 / S-19）
 #
 # 功能说明：
-# 1. 支持发布数据库中已存在的科研成果和企业技术需求
-# 2. 通过 JWT 认证和角色权限校验限制发布操作
-# 3. 科研人员发布成果，企业用户发布技术需求
-# 4. 保存发布者 ID、发布时间及对应业务状态
-# 5. 防止重复发布，并区分记录不存在与发布冲突
-# 6. 发布成功后通过 Celery 异步触发 S-10 匹配任务
-# 7. 返回 run_id，供前端查询匹配任务状态
+# 1. 兼容已有成果与需求的存量绑定发布接口
+# 2. 支持研究人员自由新建科研成果、企业用户自由新建技术需求
+# 3. 提供 DOI/OpenAlex 与 PDF/LLM 元数据导入；导入仅返回草案，不写库
+# 4. 支持原发布者 PUT 编辑允许修改的业务字段，校验记录归属
+# 5. 编辑时将已有匹配标记为 is_stale=true，并插入待投递任务
+# 6. 数据库事务提交后投递 Celery 任务，返回 run_id
+# 7. JWT 认证及角色权限控制；重新计算是否采用最新内容取决于匹配 Worker
 #
-# 数据来源：achievement、demand
+# 数据来源：achievement、demand、achievement_tag、demand_tag、match_score、match_dispatch
 # 异步任务：run_match_for_achievement、run_match_for_demand
 # 接口：
 #   POST /api/v1/achievements
 #   POST /api/v1/demands
+#   POST /api/v1/achievements/create
+#   POST /api/v1/demands/create
+#   POST /api/v1/achievements/import/doi
+#   POST /api/v1/achievements/import/pdf
+#   PUT  /api/v1/achievements/{achievement_id}
+#   PUT  /api/v1/demands/{demand_id}
 # ============================================================
 
 from typing import Any, Literal
@@ -625,7 +631,7 @@ def publish_demand(
     }
 
 
-# ---------- S-19: DOI import endpoint ----------
+# ---------- S-19: DOI/OpenAlex metadata import (no database writes) ----------
 
 
 OPENALEX_URL = "https://api.openalex.org/works/"
@@ -776,7 +782,7 @@ def import_achievement_doi(
     }
 
 
-# ---------- S-19: PDF import endpoint ----------
+# ---------- S-19: PDF text extraction and LLM metadata import ----------
 
 MAX_PDF_SIZE = 10 * 1024 * 1024
 

@@ -1,14 +1,20 @@
-
 # ============================================================
-# S-20 成果与需求编辑接口测试
+# S-19 成果与需求编辑接口测试
 #
 # 功能说明：
 # 1. 检查角色权限
 # 2. 拒绝非法字段
 # 3. 验证请求参数
+# 4. 验证编辑、所有权、事务、旧匹配失效及任务投递（Mock 单测）
 # ============================================================
 
 import pytest
+import hashlib
+import json
+from unittest.mock import MagicMock, patch
+
+from sqlalchemy.exc import IntegrityError
+from tests.conftest import OTHER_RESEARCHER, RESEARCHER, ENTERPRISE
 
 
 def test_researcher_cannot_edit_demand(researcher):
@@ -66,3 +72,406 @@ def test_demand_edit_rejects_invalid_tech_field(enterprise):
         json={"primary_tech_field": "invalid_field"},
     )
     assert response.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# S-19 编辑功能：数据库/Celery Mock，不访问真实 PostgreSQL 或 Redis
+# ---------------------------------------------------------------------------
+
+CASES = (
+    pytest.param(
+        "achievement", "/api/v1/achievements/ach_test",
+        "achievement_id", "ach_test", RESEARCHER,
+        {"title_original": "Updated battery achievement"},
+        id="achievement",
+    ),
+    pytest.param(
+        "demand", "/api/v1/demands/dem_test",
+        "demand_id", "dem_test", ENTERPRISE,
+        {"title": "Updated enterprise demand"},
+        id="demand",
+    ),
+)
+
+
+def existing_record(kind, user_id):
+    """The SELECT ... FOR UPDATE row required by the edit handler."""
+    if kind == "achievement":
+        return {
+            "publisher_user_id": user_id,
+            "title_original": "Original achievement",
+            "abstract_original": "The original battery abstract has enough detail.",
+            "doi": "10.1000/original",
+            "source_id": "W123",
+        }
+    return {
+        "publisher_user_id": user_id,
+        "title": "Original demand",
+        "pain_point": "Insufficient battery energy density",
+        "expected_solution": "A safer, high-density battery material",
+        "required_trl": 4,
+    }
+
+
+def sql_calls(db):
+    return [
+        (str(c.args[0]), c.args[1] if len(c.args) > 1 else {})
+        for c in db.execute.call_args_list
+    ]
+
+
+def find_sql(db, fragment):
+    return [
+        (statement, params)
+        for statement, params in sql_calls(db)
+        if fragment in statement
+    ]
+
+
+@pytest.fixture
+def edit_dispatch(db):
+    """Patch the dispatcher and track whether it ran before or after commit."""
+    timeline = []
+    original_commit = db.commit
+
+    def commit():
+        timeline.append("commit")
+        return original_commit.return_value
+
+    db.commit.side_effect = commit
+    with patch("backend.routers.publishing.submit_matching_job") as dispatcher:
+        dispatcher.side_effect = lambda session, run_id: timeline.append(
+            ("dispatch", session, run_id)
+        )
+        yield dispatcher, timeline
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_success_marks_stale_enqueues_and_dispatches(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    db.execute.return_value.mappings.return_value.first.return_value = (
+        existing_record(kind, user["user_id"])
+    )
+    dispatcher, timeline = edit_dispatch
+
+    response = client.put(path, json=payload)
+
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert data[id_field] == object_id
+    assert data["run_id"].startswith("run_")
+    db.commit.assert_called_once()
+    db.rollback.assert_not_called()
+    dispatcher.assert_called_once_with(db, data["run_id"])
+    assert timeline[0] == "commit"
+    assert timeline[1] == ("dispatch", db, data["run_id"])
+
+    rows = find_sql(db, f"UPDATE {kind}\n")
+    assert len(rows) == 1
+    assert rows[0][1][id_field] == object_id
+
+    stale = find_sql(db, "UPDATE match_score")
+    assert len(stale) == 1
+    assert "is_stale = true" in stale[0][0]
+    assert f"WHERE {id_field} = :object_id" in stale[0][0]
+    assert stale[0][1] == {"object_id": object_id}
+
+    jobs = find_sql(db, "INSERT INTO match_dispatch")
+    assert len(jobs) == 1
+    assert jobs[0][1] == {
+        "run_id": data["run_id"],
+        "object_type": kind,
+        "object_id": object_id,
+        "user_id": user["user_id"],
+    }
+    assert "'pending'" in jobs[0][0]
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_recalculates_hash_using_existing_fields(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    record = existing_record(kind, user["user_id"])
+    db.execute.return_value.mappings.return_value.first.return_value = record
+
+    response = client.put(path, json=payload)
+
+    assert response.status_code == 200, response.text
+    update_sql, params = find_sql(db, f"UPDATE {kind}\n")[0]
+    if kind == "achievement":
+        assert params["title"] == payload["title_original"]
+        assert params["abstract"] == record["abstract_original"]
+        expected = "|".join((
+            payload["title_original"],
+            record["abstract_original"],
+            record["doi"],
+            record["source_id"],
+        ))
+    else:
+        assert params["title"] == payload["title"]
+        assert params["pain_point"] == record["pain_point"]
+        assert params["expected_solution"] == record["expected_solution"]
+        assert params["required_trl"] == record["required_trl"]
+        expected = "|".join((
+            payload["title"],
+            record["pain_point"],
+            record["expected_solution"],
+        ))
+    assert params["content_hash"] == hashlib.sha256(
+        expected.encode("utf-8")
+    ).hexdigest()
+    assert "updated_at = now()" in update_sql
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_missing_record_returns_404_without_writes(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    db.execute.return_value.mappings.return_value.first.return_value = None
+    dispatcher, _ = edit_dispatch
+
+    response = client.put(path, json=payload)
+
+    assert response.status_code == 404
+    assert len(sql_calls(db)) == 1  # SELECT ... FOR UPDATE only
+    assert "FOR UPDATE" in sql_calls(db)[0][0]
+    db.commit.assert_not_called()
+    dispatcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_non_owner_returns_403_without_writes(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    db.execute.return_value.mappings.return_value.first.return_value = (
+        existing_record(kind, "someone_else")
+    )
+    dispatcher, _ = edit_dispatch
+
+    response = client.put(path, json=payload)
+
+    assert response.status_code == 403
+    assert len(sql_calls(db)) == 1
+    db.commit.assert_not_called()
+    dispatcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_db_failure_rolls_back_without_dispatch(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    record = existing_record(kind, user["user_id"])
+    dispatcher, _ = edit_dispatch
+
+    def execute(query, params=None):
+        statement = str(query)
+        if "UPDATE match_score" in statement:
+            raise IntegrityError(
+                statement, params, Exception("simulated DB failure")
+            )
+        result = MagicMock()
+        result.mappings.return_value.first.return_value = record
+        return result
+
+    db.execute.side_effect = execute
+    response = client.put(path, json=payload)
+
+    assert response.status_code == 409, response.text
+    db.rollback.assert_called_once()
+    db.commit.assert_not_called()
+    dispatcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_commit_failure_rolls_back_without_dispatch(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    db.execute.return_value.mappings.return_value.first.return_value = (
+        existing_record(kind, user["user_id"])
+    )
+    dispatcher, _ = edit_dispatch
+    db.commit.side_effect = IntegrityError(
+        "COMMIT", {}, Exception("simulated constraint failure")
+    )
+
+    response = client.put(path, json=payload)
+
+    assert response.status_code == 409, response.text
+    db.rollback.assert_called_once()
+    dispatcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_broker_failure_does_not_roll_back_committed_edit(
+    client, login_as, db,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    db.execute.return_value.mappings.return_value.first.return_value = (
+        existing_record(kind, user["user_id"])
+    )
+    from fastapi import HTTPException
+    with patch(
+        "backend.routers.publishing.submit_matching_job",
+        side_effect=HTTPException(503, "Matching queue unavailable"),
+    ) as dispatcher:
+        response = client.put(path, json=payload)
+
+    assert response.status_code == 503
+    db.commit.assert_called_once()
+    db.rollback.assert_not_called()
+    dispatcher.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_empty_body_rejected(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    dispatcher, _ = edit_dispatch
+    response = client.put(path, json={})
+    assert response.status_code == 422
+    db.execute.assert_not_called()
+    db.commit.assert_not_called()
+    dispatcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_explicit_null_rejected(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    dispatcher, _ = edit_dispatch
+    key = next(iter(payload))
+    response = client.put(path, json={key: None})
+    assert response.status_code == 422
+    db.execute.assert_not_called()
+    dispatcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_protected_fields_rejected_without_sql(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    dispatcher, _ = edit_dispatch
+    for protected in ("publisher_user_id", "status", "enterprise_id"):
+        response = client.put(path, json={protected: "unauthorized"})
+        assert response.status_code == 422, (protected, response.text)
+    db.execute.assert_not_called()
+    dispatcher.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_primary_tag_updates_in_same_transaction(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    db.execute.return_value.mappings.return_value.first.return_value = (
+        existing_record(kind, user["user_id"])
+    )
+    dispatcher, _ = edit_dispatch
+
+    response = client.put(
+        path, json={"primary_tech_field": "electrolyte"}
+    )
+
+    assert response.status_code == 200, response.text
+    statements = sql_calls(db)
+    tag_table = f"{kind}_tag"
+    delete_tags = [
+        (sql, params) for sql, params in statements
+        if f"DELETE FROM {tag_table}" in sql
+    ]
+    insert_tags = find_sql(db, f"INSERT INTO {tag_table}")
+    assert len(delete_tags) == 2
+    assert len(insert_tags) == 1
+    assert insert_tags[0][1]["code"] == "electrolyte"
+    assert insert_tags[0][1]["object_id"] == object_id
+    assert "UPDATE match_score" in "\n".join(sql for sql, _ in statements)
+    assert "INSERT INTO match_dispatch" in "\n".join(
+        sql for sql, _ in statements
+    )
+    if kind == "demand":
+        changes = find_sql(db, "SET tech_fields = CAST")
+        assert len(changes) == 1
+        assert json.loads(changes[0][1]["tech_fields"]) == ["electrolyte"]
+    db.commit.assert_called_once()
+    dispatcher.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_edit_invalid_tag_rejected_before_database(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    dispatcher, _ = edit_dispatch
+
+    response = client.put(
+        path, json={"primary_tech_field": "not_a_real_field"}
+    )
+
+    assert response.status_code == 422
+    db.execute.assert_not_called()
+    db.commit.assert_not_called()
+    dispatcher.assert_not_called()
+
+
+def test_demand_edit_valid_trl_is_persisted(enterprise, db, edit_dispatch):
+    db.execute.return_value.mappings.return_value.first.return_value = (
+        existing_record("demand", ENTERPRISE["user_id"])
+    )
+    dispatcher, _ = edit_dispatch
+
+    response = enterprise.put(
+        "/api/v1/demands/dem_test",
+        json={"required_trl": 6},
+    )
+
+    assert response.status_code == 200, response.text
+    _, params = find_sql(db, "UPDATE demand\n")[0]
+    assert params["required_trl"] == 6
+    db.commit.assert_called_once()
+    dispatcher.assert_called_once()

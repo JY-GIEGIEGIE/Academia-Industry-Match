@@ -1,19 +1,23 @@
 # ============================================================
-# 用户认证与角色权限管理
+# 用户认证、资料管理与角色权限 API（v0.3.0 / S-19）
 #
 # 功能说明：
-# 1. 提供用户登录及当前用户信息查询接口
-# 2. 使用 PBKDF2-SHA256 校验数据库中的密码哈希
-# 3. 登录成功后签发有效期为 2 小时的 JWT
-# 4. 使用 Bearer Token 验证用户身份
-# 5. 支持 researcher / enterprise 两种用户角色
-# 6. 提供角色权限依赖，供发布及合作接口复用
-# 7. 统一认证成功响应及 401 / 403 错误结构
+# 1. 支持登录、JWT 签发与当前用户查询；Token 有效期为 2 小时
+# 2. 使用 PBKDF2-SHA256 验证及存储密码哈希
+# 3. 支持 researcher / enterprise 自助注册，企业注册关联 enterprise 档案
+# 4. 支持 GET/PATCH /auth/profile 查询和编辑允许修改的个人资料
+# 5. 支持 POST /auth/password 验证旧密码并更新密码
+# 6. 通过 Bearer Token 认证与 researcher / enterprise / admin 角色校验控制访问
+# 7. 公开注册禁止 admin 角色；保留统一成功和错误响应结构
 #
-# 数据来源：app_user
+# 数据来源：app_user、enterprise
 # 接口：
-#   POST /api/v1/auth/login
-#   GET /api/v1/auth/me
+#   POST  /api/v1/auth/login
+#   GET   /api/v1/auth/me
+#   POST  /api/v1/auth/register
+#   GET   /api/v1/auth/profile
+#   PATCH /api/v1/auth/profile
+#   POST  /api/v1/auth/password
 # ============================================================
 
 import hashlib

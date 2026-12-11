@@ -2,10 +2,12 @@
 # API 路由与数据契约测试
 
 # 功能说明：
-# 1. 验证 v0.1.2 版本及必需 API 路由和 HTTP 方法
+# 1. 验证 v0.3.0 版本及必需 API 路由和 HTTP 方法
 # 2. 检查合作意向、联系人、标签、匹配任务的响应模型
 # 3. 检查分页参数、状态枚举与统一校验错误结构
 # 4. 验证非法请求参数返回 HTTP 422
+# 5. 验证 S-19 资料管理、密码修改及编辑接口路由
+# 6. 验证匹配任务的 step、progress、step_message 响应字段
 #
 # 测试方式：pytest + OpenAPI + TestClient（模拟数据库）
 # 测试文件：tests/test_api_contract.py
@@ -21,13 +23,15 @@ PATHS = {
     "/api/v1/auth/login": ["post"],
     "/api/v1/auth/me": ["get"],
     "/api/v1/auth/register": ["post"],
+    "/api/v1/auth/profile": ["get", "patch"],
+    "/api/v1/auth/password": ["post"],
     "/api/v1/achievements": ["get", "post"],
-    "/api/v1/achievements/{achievement_id}": ["get"],
+    "/api/v1/achievements/{achievement_id}": ["get", "put"],
     "/api/v1/achievements/import/doi": ["post"],
     "/api/v1/achievements/import/pdf": ["post"],
     "/api/v1/achievements/create": ["post"],
     "/api/v1/demands": ["get", "post"],
-    "/api/v1/demands/{demand_id}": ["get"],
+    "/api/v1/demands/{demand_id}": ["get", "put"],
     "/api/v1/demands/create": ["post"],
     "/api/v1/taxonomy": ["get"],
     "/api/v1/achievements/{achievement_id}/tags": ["get"],
@@ -231,3 +235,69 @@ def test_method_not_allowed_returns_405(client):
         "message": "Method Not Allowed",
         "data": None,
     }
+
+
+# ---------- S-19: Auth, editing and progress contract extensions ----------
+
+
+def test_pipeline_progress_response_fields():
+    fields = app.openapi()["components"]["schemas"][
+        "PipelineRunData"
+    ]["properties"]
+
+    assert {"step", "progress", "step_message"} <= set(fields)
+
+
+@pytest.mark.parametrize(
+    "path,method,model_name",
+    [
+        ("/api/v1/auth/profile", "get", "ProfileResponse"),
+        ("/api/v1/auth/profile", "patch", "ProfileResponse"),
+        ("/api/v1/auth/password", "post", "PasswordChangeResponse"),
+    ],
+)
+def test_auth_extension_response_models(path, method, model_name):
+    operation = app.openapi()["paths"][path][method]
+    response = operation["responses"]["200"]
+    schema = response["content"]["application/json"]["schema"]
+    assert schema["$ref"].endswith(f"/{model_name}")
+
+
+@pytest.mark.parametrize(
+    "path,method",
+    [
+        ("/api/v1/achievements/{achievement_id}", "put"),
+        ("/api/v1/demands/{demand_id}", "put"),
+    ],
+)
+def test_edit_endpoints_have_request_body_and_422(path, method):
+    operation = app.openapi()["paths"][path][method]
+
+    assert "requestBody" in operation
+    assert "422" in operation["responses"]
+
+
+def test_profile_response_contains_s19_fields():
+    fields = app.openapi()["components"]["schemas"][
+        "ProfileData"
+    ]["properties"]
+
+    assert {
+        "user_id",
+        "role",
+        "organization",
+        "enterprise_id",
+        "contact_email",
+        "contact_phone",
+        "is_demo",
+    } <= set(fields)
+
+
+def test_password_response_excludes_credentials():
+    fields = app.openapi()["components"]["schemas"][
+        "PasswordChangeResponse"
+    ]["properties"]
+
+    assert "data" in fields
+    assert "current_password" not in fields
+    assert "new_password" not in fields

@@ -1,23 +1,20 @@
 # ============================================================
-# 成果与企业需求匹配结果查询 API
+# 成果与企业需求匹配结果查询及反馈 API（v0.3.0）
 #
 # 功能说明：
-# 1. 根据企业需求查询推荐科研成果
-# 2. 根据科研成果查询适配企业需求
-# 3. 根据 match_id 查询完整匹配详情
-# 4. 支持分页、最低匹配分数和失效状态筛选
-# 5. 聚合成果与需求摘要，供前端直接展示
-# 6. 详情返回风险、证据、模型及数据版本信息
-# 7. 保留 B2 回退结果中的空 risk / evidence
+# 1. 支持从成果或需求双向查询匹配，按分数分页筛选失效状态
+# 2. 支持默认 B2/P1 与可选 reranker 分数的排序和展示
+# 3. 根据 match_id 返回匹配详情、风险、证据及模型版本
+# 4. 聚合成果与需求摘要，保留 B2 回退结果中的空 risk/evidence
+# 5. 提供匹配反馈接口请求校验骨架；反馈持久化仍未实现（503）
 #
-# 数据来源：match_score、achievement、demand、
-#           enterprise、achievement_tag、
-#           achievement_text、achievement_extraction
-#
+# 数据来源：match_score、achievement、demand、enterprise、
+#           achievement_tag、achievement_text、achievement_extraction
 # 接口：
-#   GET /api/v1/demands/{demand_id}/matches
-#   GET /api/v1/achievements/{achievement_id}/matches
-#   GET /api/v1/matches/{match_id}
+#   GET  /api/v1/demands/{demand_id}/matches
+#   GET  /api/v1/achievements/{achievement_id}/matches
+#   GET  /api/v1/matches/{match_id}
+#   POST /api/v1/matches/{match_id}/feedback（未实现）
 # ============================================================
 
 from datetime import datetime

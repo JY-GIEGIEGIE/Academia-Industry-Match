@@ -1,5 +1,5 @@
 # ============================================================
-# 用户身份认证、角色权限、资料管理、密码修改、管理员角色与权限控制测试测试
+# 用户认证、个人资料、密码修改与角色权限控制测试
 
 # 功能说明：
 # 1. 验证 PBKDF2-SHA256 密码哈希校验
@@ -226,7 +226,7 @@ def test_enterprise_cannot_publish_achievement(enterprise):
     assert response.status_code == 403
 
 
-# -------- S-20: Registration implementation tests --------
+# -------- S-19: Registration implementation tests --------
 
 from sqlalchemy.exc import IntegrityError
 
