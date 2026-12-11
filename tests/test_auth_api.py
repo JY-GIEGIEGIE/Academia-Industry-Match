@@ -1,5 +1,5 @@
 # ============================================================
-# 用户身份认证、角色权限、资料管理与密码修改测试
+# 用户身份认证、角色权限、资料管理、密码修改、管理员角色与权限控制测试测试
 
 # 功能说明：
 # 1. 验证 PBKDF2-SHA256 密码哈希校验
@@ -14,6 +14,11 @@
 # 10. 验证 POST /auth/password 的原密码和新密码校验
 # 11. 检查数据库提交、回滚及密码哈希安全性
 # 12. 验证 400 / 401 / 422 错误响应格式
+# 13. 验证 admin 角色能够通过管理员权限校验
+# 14. 验证 researcher / enterprise 无法访问管理员接口
+# 15. 验证未认证用户返回 401/40101
+# 16. 验证公开注册不能创建 admin 账号
+# 17. 验证管理员角色兼容 UserResponse
 #
 # 测试方式：pytest + TestClient + MagicMock（不使用真实密码）
 # 测试文件：tests/test_auth_api.py
@@ -24,6 +29,9 @@ from unittest.mock import patch, MagicMock
 
 import jwt
 import pytest
+from fastapi import Depends, FastAPI
+from fastapi.testclient import TestClient
+from pydantic import ValidationError
 
 from backend.auth import (
     JWT_ALGORITHM,
@@ -31,6 +39,10 @@ from backend.auth import (
     create_access_token,
     verify_password,
     hash_password,
+    UserResponse,
+    RegisterRequest,
+    get_current_user,
+    require_role,
 )
 from tests.conftest import RESEARCHER
 
@@ -804,3 +816,92 @@ def test_password_change_database_failure(
 
     db.rollback.assert_called_once()
     db.commit.assert_not_called()
+
+
+ADMIN = {
+    "user_id": "user_admin_demo",
+    "username": "admin_demo",
+    "role": "admin",
+    "display_name": "Admin User",
+}
+
+
+def make_admin_test_client(user=None):
+    """Create an isolated endpoint for testing RBAC."""
+
+    test_app = FastAPI()
+
+    @test_app.get("/admin-only")
+    def admin_only(
+        current_user: dict = Depends(require_role("admin")),
+    ):
+        return {
+            "code": 0,
+            "message": "success",
+            "data": {"user_id": current_user["user_id"]},
+        }
+
+    if user is not None:
+        test_app.dependency_overrides[get_current_user] = (
+            lambda: user
+        )
+
+    return TestClient(test_app)
+
+
+def test_admin_role_allowed():
+    client = make_admin_test_client(ADMIN)
+
+    response = client.get("/admin-only")
+
+    assert response.status_code == 200
+    assert response.json()["data"]["user_id"] == (
+        ADMIN["user_id"]
+    )
+
+
+@pytest.mark.parametrize(
+    "user",
+    [
+        RESEARCHER,
+        {
+            "user_id": "user_enterprise_demo",
+            "username": "enterprise_demo",
+            "role": "enterprise",
+            "display_name": "Enterprise User",
+        },
+    ],
+)
+def test_non_admin_roles_forbidden(user):
+    client = make_admin_test_client(user)
+
+    response = client.get("/admin-only")
+
+    assert response.status_code == 403
+
+
+def test_admin_requires_authentication():
+    client = make_admin_test_client()
+
+    response = client.get("/admin-only")
+
+    assert response.status_code == 401
+
+
+def test_admin_user_response_model():
+    user = UserResponse.model_validate(ADMIN)
+
+    assert user.role == "admin"
+    assert user.user_id == "user_admin_demo"
+
+
+def test_public_registration_rejects_admin():
+    with pytest.raises(ValidationError):
+        RegisterRequest.model_validate({
+            "username": "new_admin",
+            "password": "securepassword123",
+            "role": "admin",
+            "display_name": "Admin",
+            "organization": "University",
+            "contact_email": "admin@example.com",
+        })
