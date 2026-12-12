@@ -9,18 +9,36 @@
 # 5. 检查成果、需求及匹配反馈的字段和枚举约束
 # 6. 验证 401 / 403 / 413 / 415 / 422 / 503 错误响应
 # 7. 检查静态路由优先级，防止被动态 /{id} 路由捕获
-# 8. 确认合法请求在业务未实现阶段返回 503 / 50301
+# 8. 确认注册与成果/需求创建成功返回 200，未实现的接口仍返回 503 / 50301
+# 9. DOI 不存在时返回 404
+# 10. DOI 格式错误时返回 422
+# 11. OpenAlex 服务不可用时返回 502
+# 12. 验证错误响应格式
+# 13. 所有外部 API 调用均使用 Mock
+# 14. LLM 返回无效 JSON 时返回 502
+# 15. 无效技术领域建议应归一化为 null
+# 16. 无效 TRL 建议应归一化为 null
+# 17. 有效字段应正常保留
+# 18. 不调用真实 DashScope API
 #
 # 测试方式：pytest + OpenAPI + TestClient（模拟数据库）
 # 测试文件：tests/test_api_skeleton.py
 # ============================================================
 
 import pytest
+import json
 import pymupdf
+
+from unittest.mock import patch, call
+import urllib.error
+
+from sqlalchemy.exc import IntegrityError
 
 from backend.auth import RegisterRequest
 from backend.routers.matches import MatchFeedbackRequest
 from backend.main import app
+
+from tests.conftest import RESEARCHER
 
 PATHS = {
     "/api/v1/auth/register": "post",
@@ -72,7 +90,8 @@ def test_registration_rejects_invalid_email(client):
     assert response.status_code == 422
 
 
-def test_registration_valid_skeleton(client):
+def test_registration_valid_returns_token(client, db):
+    db.execute.return_value.first.return_value = None
     response = client.post(
         "/api/v1/auth/register",
         json={
@@ -84,8 +103,11 @@ def test_registration_valid_skeleton(client):
             "contact_email": "user@example.com",
         },
     )
-    assert response.status_code == 503
-    assert response.json()["code"] == 50301
+    assert response.status_code == 200, response.text
+    assert response.json()["code"] == 0
+    assert response.json()["data"]["user"]["role"] == "researcher"
+    assert response.json()["data"]["token"]
+    db.commit.assert_called_once()
 
 
 def test_doi_requires_auth(client):
@@ -97,11 +119,31 @@ def test_doi_requires_auth(client):
 
 
 def test_doi_researcher_skeleton(researcher):
-    response = researcher.post(
-        "/api/v1/achievements/import/doi",
-        json={"doi": "10.1021/acsenergylett.1c02428"},
-    )
-    assert response.status_code == 503
+    from unittest.mock import patch
+
+    work = {
+        "id": "https://openalex.org/W12345",
+        "title": "Battery Technology",
+        "abstract_inverted_index": {
+            "Battery": [0],
+            "research": [1],
+        },
+        "publication_year": 2025,
+        "type": "article",
+        "language": "en",
+    }
+
+    with patch(
+        "backend.routers.publishing.fetch_openalex_work",
+        return_value=work,
+    ):
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": "10.1000/example"},
+        )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["source_id"] == "W12345"
 
 
 def test_doi_enterprise_forbidden(enterprise):
@@ -150,7 +192,47 @@ def test_pdf_too_large(researcher):
     assert response.status_code == 413
 
 
-def test_achievement_create_skeleton(researcher):
+
+
+@pytest.fixture
+def creation_mocks(db):
+    """Simulate a linked enterprise and isolate Celery for HTTP creation tests.
+
+    This is deliberately NOT a PostgreSQL integration test. Database inserts
+    are checked via emitted SQL; the broker is never contacted.
+    """
+    db.execute.return_value.mappings.return_value.first.return_value = {
+        "enterprise_id": "ent_006",
+        "is_demo": True,
+    }
+    db.execute.return_value.first.return_value = (1,)
+    with patch("backend.routers.publishing.submit_matching_job") as submit:
+        yield submit
+
+
+def insert_statements(db):
+    return [
+        (str(entry.args[0]), entry.args[1] if len(entry.args) > 1 else {})
+        for entry in db.execute.call_args_list
+        if str(entry.args[0]).lstrip().upper().startswith("INSERT INTO")
+    ]
+
+
+def check_creation_writes(db, *, table, tag_table, object_id, user_id):
+    statements = insert_statements(db)
+    assert len(statements) == 3, statements
+    assert f"INSERT INTO {table}" in statements[0][0]
+    assert f"INSERT INTO {tag_table}" in statements[1][0]
+    assert "INSERT INTO match_dispatch" in statements[2][0]
+    assert statements[0][1][object_id] == statements[1][1][object_id]
+    assert statements[1][1]["code"] == "electrolyte"
+    assert statements[2][1]["run_id"].startswith("run_")
+    assert statements[2][1]["user_id"] == user_id
+    db.commit.assert_called_once()
+    db.rollback.assert_not_called()
+
+
+def test_achievement_create_skeleton(researcher, db, creation_mocks):
     response = researcher.post(
         "/api/v1/achievements/create",
         json={
@@ -159,7 +241,13 @@ def test_achievement_create_skeleton(researcher):
             "primary_tech_field": "electrolyte",
         },
     )
-    assert response.status_code == 503
+    assert response.status_code == 200
+    assert response.json()["code"] == 0
+    assert response.json()["data"]["achievement_id"].startswith("ach_user_")
+    assert response.json()["data"]["run_id"].startswith("run_")
+    check_creation_writes(db, table="achievement", tag_table="achievement_tag",
+                          object_id="achievement_id", user_id="user_research_demo")
+    creation_mocks.assert_called_once_with(db, response.json()["data"]["run_id"])
 
 
 def test_achievement_researcher_only(enterprise):
@@ -174,7 +262,7 @@ def test_achievement_researcher_only(enterprise):
     assert response.status_code == 403
 
 
-def test_demand_create_skeleton(enterprise):
+def test_demand_create_skeleton(enterprise, db, creation_mocks):
     response = enterprise.post(
         "/api/v1/demands/create",
         json={
@@ -185,7 +273,13 @@ def test_demand_create_skeleton(enterprise):
             "primary_tech_field": "electrolyte",
         },
     )
-    assert response.status_code == 503
+    assert response.status_code == 200
+    assert response.json()["code"] == 0
+    assert response.json()["data"]["demand_id"].startswith("dem_user_")
+    assert response.json()["data"]["run_id"].startswith("run_")
+    check_creation_writes(db, table="demand", tag_table="demand_tag",
+                          object_id="demand_id", user_id="user_enterprise_demo")
+    creation_mocks.assert_called_once_with(db, response.json()["data"]["run_id"])
 
 
 def test_feedback_skeleton(researcher):
@@ -212,7 +306,7 @@ def test_feedback_duplicate_tags(researcher):
 
 
 def test_static_creation_routes_have_priority(
-    client, login_as
+    client, login_as, db, creation_mocks
 ):
     # Test researcher endpoint
     login_as({
@@ -231,8 +325,8 @@ def test_static_creation_routes_have_priority(
         },
     )
 
-    assert achievement_response.status_code == 503
-    assert achievement_response.json()["code"] == 50301
+    assert achievement_response.status_code == 200, achievement_response.text
+    assert achievement_response.json()["data"]["achievement_id"].startswith("ach_user_")
 
     # Switch authentication to enterprise
     login_as({
@@ -253,8 +347,9 @@ def test_static_creation_routes_have_priority(
         },
     )
 
-    assert demand_response.status_code == 503
-    assert demand_response.json()["code"] == 50301
+    assert demand_response.status_code == 200, demand_response.text
+    assert demand_response.json()["data"]["demand_id"].startswith("dem_user_")
+    assert creation_mocks.call_count == 2
 
 
 # -------- S-19 contract regression coverage --------
@@ -332,11 +427,21 @@ def test_register_rejects_invalid_enum(client, field, bad_value):
     ), 422)
 
 
-def test_register_accepts_phone_only(client):
-    assert_api_error(client.post(
+def test_register_accepts_phone_only(client, db):
+    db.execute.return_value.first.return_value = None
+    response = client.post(
         "/api/v1/auth/register",
         json={**REGISTER_VALID, "contact_email": "", "contact_phone": "+86 138 1234 5678"},
-    ), 503)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["code"] == 0
+    insert_args = [
+        call.args[1] for call in db.execute.call_args_list
+        if "INSERT INTO app_user" in str(call.args[0])
+    ]
+    assert len(insert_args) == 1
+    assert insert_args[0]["contact_email"] is None
+    assert insert_args[0]["contact_phone"] == "+86 138 1234 5678"
 
 
 def test_registration_normalizes_contact_strings():
@@ -394,11 +499,18 @@ def test_achievement_create_rejects_invalid_type(researcher, type_value):
     ), 422)
 
 
-def test_achievement_create_accepts_import_fields(researcher):
-    assert_api_error(researcher.post(
+def test_achievement_create_accepts_import_fields(researcher, db, creation_mocks):
+    response = researcher.post(
         "/api/v1/achievements/create",
         json={**ACHIEVEMENT_VALID, "source_id": "W12345", "language": "en", "type": "article"},
-    ), 503)
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["code"] == 0
+    achievement_sql = next(params for sql, params in insert_statements(db)
+                           if "INSERT INTO achievement (" in sql)
+    assert achievement_sql["source_id"] == "W12345"
+    assert achievement_sql["language"] == "en"
+    creation_mocks.assert_called_once()
 
 
 def test_demand_create_rejects_invalid_region(enterprise):
@@ -496,12 +608,30 @@ def test_pdf_scanned_or_short_text_returns_422(researcher, text):
     assert_api_error(post_pdf(researcher, make_pdf(text)), 422)
 
 
-def test_pdf_valid_text_skeleton_returns_503(researcher):
-    # Use line breaks: insert_text does not automatically wrap a long line.
-    paragraph = "Battery electrolyte materials show measurable conductivity and cycle stability."
+def test_pdf_valid_text_returns_metadata(researcher):
+    paragraph = (
+        "Battery electrolyte materials show measurable "
+        "conductivity and cycle stability."
+    )
     payload = make_pdf("\n".join([paragraph] * 4))
-    assert_api_error(post_pdf(researcher, payload), 503)
 
+    fake_metadata = {
+        "title_original": "Battery Electrolytes",
+        "abstract_original": "Research on battery electrolyte materials.",
+        "suggested_tech_field": "electrolyte",
+        "suggested_trl": 4,
+        "suggested_metrics": [],
+    }
+
+    with patch(
+        "backend.routers.publishing.extract_pdf_metadata",
+        return_value=fake_metadata,
+    ):
+        response = post_pdf(researcher, payload)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["source"] == "user_pdf"
+    assert response.json()["data"]["suggested_trl"] == 4
 
 @pytest.mark.parametrize("filename,mime", [
     ("not_pdf.txt", "application/pdf"),
@@ -515,3 +645,367 @@ def test_pdf_oversize_returns_413(researcher):
     assert_api_error(post_pdf(
         researcher, b"%PDF-1.4\n" + b"x" * (10 * 1024 * 1024),
     ), 413)
+
+
+@pytest.mark.parametrize("route,body", [
+    ("/api/v1/achievements/create", ACHIEVEMENT_VALID),
+    ("/api/v1/demands/create", DEMAND_VALID),
+])
+def test_creation_commit_precedes_dispatch(client, login_as, db, creation_mocks, route, body):
+    login_as({"user_id": "user_enterprise_demo" if "demands" in route else "user_research_demo",
+              "username": "test", "role": "enterprise" if "demands" in route else "researcher",
+              "display_name": "Test"})
+    def ensure_committed(*args, **kwargs):
+        assert db.commit.call_count == 1, "Dispatch must occur after transaction commit"
+    creation_mocks.side_effect = ensure_committed
+    response = client.post(route, json=body)
+    assert response.status_code == 200, response.text
+    creation_mocks.assert_called_once()
+
+
+@pytest.mark.parametrize("route,body,role", [
+    ("/api/v1/achievements/create", ACHIEVEMENT_VALID, "researcher"),
+    ("/api/v1/demands/create", DEMAND_VALID, "enterprise"),
+])
+def test_creation_rolls_back_if_insert_fails(client, login_as, db, creation_mocks,
+                                             route, body, role):
+    login_as({"user_id": f"test_{role}", "username": "test", "role": role,
+              "display_name": "Test"})
+    original_execute = db.execute
+    def fail_on_insert(sql, *args, **kwargs):
+        if "INSERT INTO" in str(sql):
+            raise IntegrityError("INSERT", {}, Exception("duplicate"))
+        return original_execute.return_value
+    db.execute.side_effect = fail_on_insert
+    response = client.post(route, json=body)
+    assert response.status_code == 409, response.text
+    db.rollback.assert_called_once()
+    db.commit.assert_not_called()
+    creation_mocks.assert_not_called()
+
+
+@pytest.mark.parametrize("route,body,role", [
+    ("/api/v1/achievements/create", ACHIEVEMENT_VALID, "researcher"),
+    ("/api/v1/demands/create", DEMAND_VALID, "enterprise"),
+])
+def test_creation_rejects_unknown_primary_tech_field(client, login_as, db,
+                                                     creation_mocks, route, body, role):
+    login_as({"user_id": f"test_{role}", "username": "test", "role": role,
+              "display_name": "Test"})
+    response = client.post(route, json={**body, "primary_tech_field": "not_in_taxonomy"})
+    assert_api_error(response, 422)
+    db.commit.assert_not_called()
+    creation_mocks.assert_not_called()
+
+
+def test_demand_create_requires_linked_enterprise(enterprise, db, creation_mocks):
+    db.execute.return_value.mappings.return_value.first.return_value = {
+        "enterprise_id": None,
+        "is_demo": False,
+    }
+    response = enterprise.post("/api/v1/demands/create", json=DEMAND_VALID)
+    assert_api_error(response, 409)
+    db.commit.assert_not_called()
+    creation_mocks.assert_not_called()
+
+
+def test_demand_create_uses_legacy_demo_enterprise(enterprise, db, creation_mocks):
+    db.execute.return_value.mappings.return_value.first.return_value = {
+        "enterprise_id": None,
+        "is_demo": True,
+    }
+    response = enterprise.post("/api/v1/demands/create", json=DEMAND_VALID)
+    assert response.status_code == 200, response.text
+    params = next(params for sql, params in insert_statements(db)
+                  if "INSERT INTO demand (" in sql)
+    assert params["enterprise_id"] == "ent_006"
+
+
+def test_doi_not_found_returns_404(researcher):
+    """OpenAlex 返回 404 时，接口应返回 40401。"""
+
+    error = urllib.error.HTTPError(
+        url="https://api.openalex.org/works/test",
+        code=404,
+        msg="Not Found",
+        hdrs=None,
+        fp=None,
+    )
+
+    with patch(
+        "backend.routers.publishing.urllib.request.urlopen",
+        side_effect=error,
+    ):
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": "10.1000/not-found"},
+        )
+
+    assert response.status_code == 404
+    assert response.json()["code"] == 40401
+    assert response.json()["data"] is None
+
+
+@pytest.mark.parametrize(
+    "invalid_doi",
+    [
+        "",
+        "not-a-doi",
+        "123456",
+        "https://example.com/paper",
+        "10.invalid/test",
+        "doi:",
+    ],
+)
+def test_doi_invalid_format_returns_422(
+    researcher,
+    invalid_doi,
+):
+    """无效 DOI 应在调用 OpenAlex 前被拒绝。"""
+
+    with patch(
+        "backend.routers.publishing.fetch_openalex_work"
+    ) as mock_fetch:
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": invalid_doi},
+        )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == 42201
+    mock_fetch.assert_not_called()
+
+
+def test_openalex_network_failure_returns_502(researcher):
+    """网络故障时返回 50201，而不是 500。"""
+
+    with patch(
+        "backend.routers.publishing.urllib.request.urlopen",
+        side_effect=urllib.error.URLError(
+            "Connection refused"
+        ),
+    ):
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": "10.1000/network-error"},
+        )
+
+    assert response.status_code == 502
+    assert response.json()["code"] == 50201
+    assert response.json()["data"] is None
+
+
+def test_openalex_bad_response_returns_502(researcher):
+    """OpenAlex 返回不完整元数据时返回 502。"""
+
+    with patch(
+        "backend.routers.publishing.fetch_openalex_work",
+        return_value={
+            "id": "https://openalex.org/W12345",
+            "title": "",
+            "abstract_inverted_index": {
+                "Battery": [0]
+            },
+        },
+    ):
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": "10.1000/bad-metadata"},
+        )
+
+    assert response.status_code == 502
+    assert response.json()["code"] == 50201
+
+
+def test_pdf_llm_invalid_json_returns_502(researcher):
+    """LLM 返回无法解析的 JSON 时返回 50201。"""
+
+    paragraph = (
+        "Battery electrolyte materials show measurable "
+        "conductivity and cycle stability."
+    )
+    payload = make_pdf("\n".join([paragraph] * 4))
+
+    with patch(
+        "backend.routers.publishing.extract_pdf_metadata",
+        side_effect=ValueError("Invalid JSON"),
+    ):
+        response = post_pdf(researcher, payload)
+
+    assert response.status_code == 502
+    assert response.json()["code"] == 50201
+    assert response.json()["data"] is None
+
+
+@pytest.mark.parametrize(
+    "tech_field,trl,expected_tech,expected_trl",
+    [
+        ("invalid_field", 5, None, 5),
+        ("electrolyte", 15, "electrolyte", None),
+        ("electrolyte", -1, "electrolyte", None),
+        ("invalid_field", "high", None, None),
+        ("electrolyte", 6, "electrolyte", 6),
+        (None, None, None, None),
+    ],
+)
+def test_pdf_invalid_suggestions_normalized(
+    researcher,
+    tech_field,
+    trl,
+    expected_tech,
+    expected_trl,
+):
+    """LLM 建议字段必须经过 taxonomy 和 TRL 范围校验。"""
+
+    paragraph = (
+        "Battery electrolyte materials show measurable "
+        "conductivity and cycle stability."
+    )
+    payload = make_pdf("\n".join([paragraph] * 4))
+
+    mock_metadata = {
+        "title_original": "Advanced Battery Electrolytes",
+        "abstract_original": (
+            "This research investigates battery "
+            "electrolyte performance and stability."
+        ),
+        "suggested_tech_field": tech_field,
+        "suggested_trl": trl,
+        "suggested_metrics": [],
+    }
+
+    with patch(
+        "backend.routers.publishing.extract_pdf_metadata",
+        return_value=mock_metadata,
+    ):
+        response = post_pdf(researcher, payload)
+
+    assert response.status_code == 200, response.text
+
+    data = response.json()["data"]
+    assert data["suggested_tech_field"] == expected_tech
+    assert data["suggested_trl"] == expected_trl
+    assert data["source"] == "user_pdf"
+
+
+# -------- S-19: /achievements/create optional-field persistence --------
+
+
+def _creation_sql_calls(db):
+    return [
+        (str(call.args[0]), call.args[1] if len(call.args) > 1 else {})
+        for call in db.execute.call_args_list
+    ]
+
+
+def test_achievement_create_persists_optional_tags_and_extraction(
+    researcher, db, creation_mocks
+):
+    payload = {
+        **ACHIEVEMENT_VALID,
+        "trl": 6,
+        "key_metrics": [{"name": "energy_density", "value": 260, "unit": "Wh/kg"}],
+        "application_scenarios": ["ev_power"],
+        "cooperation_modes": ["joint_rd"],
+    }
+    response = researcher.post("/api/v1/achievements/create", json=payload)
+    assert response.status_code == 200, response.text
+    achievement_id = response.json()["data"]["achievement_id"]
+    calls = _creation_sql_calls(db)
+
+    tags = [(sql, params) for sql, params in calls
+            if "INSERT INTO achievement_tag" in sql]
+    assert len(tags) == 3  # primary, application scenario, cooperation mode
+    actual_tags = {(params.get("dimension", "tech_field"), params["code"])
+                   for _, params in tags}
+    assert actual_tags == {
+        ("tech_field", "electrolyte"),
+        ("application_scenario", "ev_power"),
+        ("cooperation_mode", "joint_rd"),
+    }
+    for _, params in tags:
+        assert params["achievement_id"] == achievement_id
+
+    provenance = [(sql, params) for sql, params in calls
+                  if "INSERT INTO pipeline_run" in sql]
+    extraction = [(sql, params) for sql, params in calls
+                  if "INSERT INTO achievement_extraction" in sql]
+    assert len(provenance) == 1
+    assert len(extraction) == 1
+    assert extraction[0][1]["object_id"] == achievement_id
+    assert extraction[0][1]["trl"] == 6
+    assert json.loads(extraction[0][1]["key_metrics"]) == payload["key_metrics"]
+    assert extraction[0][1]["run_id"] == provenance[0][1]["run_id"]
+    assert json.loads(provenance[0][1]["config"])["source"] == "manual_create"
+
+    assert "INSERT INTO match_dispatch" in calls[-1][0]
+    db.commit.assert_called_once()
+    creation_mocks.assert_called_once_with(db, response.json()["data"]["run_id"])
+
+
+def test_achievement_create_with_trl_only_creates_extraction(
+    researcher, db, creation_mocks
+):
+    response = researcher.post(
+        "/api/v1/achievements/create",
+        json={**ACHIEVEMENT_VALID, "trl": 4},
+    )
+    assert response.status_code == 200, response.text
+    calls = _creation_sql_calls(db)
+    extraction = [params for sql, params in calls
+                  if "INSERT INTO achievement_extraction" in sql]
+    assert len(extraction) == 1
+    assert extraction[0]["trl"] == 4
+    assert json.loads(extraction[0]["key_metrics"]) == []
+
+
+def test_achievement_create_omitted_optional_values_do_not_create_extraction(
+    researcher, db, creation_mocks
+):
+    response = researcher.post(
+        "/api/v1/achievements/create", json=ACHIEVEMENT_VALID,
+    )
+    assert response.status_code == 200, response.text
+    calls = _creation_sql_calls(db)
+    assert not any("INSERT INTO achievement_extraction" in sql for sql, _ in calls)
+    assert not any("INSERT INTO pipeline_run" in sql for sql, _ in calls)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("application_scenarios", ["not_a_scenario"]),
+    ("cooperation_modes", ["not_a_mode"]),
+    ("application_scenarios", ["ev_power", "ev_power"]),
+])
+def test_achievement_create_rejects_invalid_optional_tag_values(
+    researcher, db, creation_mocks, field, value
+):
+    response = researcher.post(
+        "/api/v1/achievements/create",
+        json={**ACHIEVEMENT_VALID, field: value},
+    )
+    assert response.status_code == 422, response.text
+    db.execute.assert_not_called()
+    db.commit.assert_not_called()
+    creation_mocks.assert_not_called()
+
+
+def test_achievement_create_optional_field_db_failure_rolls_back(
+    researcher, db, creation_mocks
+):
+    from unittest.mock import MagicMock
+    from sqlalchemy.exc import IntegrityError
+
+    def execute(query, params=None):
+        if "INSERT INTO achievement_extraction" in str(query):
+            raise IntegrityError(str(query), params, Exception("constraint failed"))
+        return MagicMock()
+
+    db.execute.side_effect = execute
+    response = researcher.post(
+        "/api/v1/achievements/create",
+        json={**ACHIEVEMENT_VALID, "trl": 7},
+    )
+    assert response.status_code == 409, response.text
+    db.rollback.assert_called_once()
+    db.commit.assert_not_called()
+    creation_mocks.assert_not_called()

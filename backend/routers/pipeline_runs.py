@@ -18,7 +18,7 @@ from datetime import datetime, timezone
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -38,6 +38,11 @@ class PipelineRunData(BaseModel):
     status: Literal["running", "success", "partial", "failed"]
     started_at: datetime | None
     finished_at: datetime | None
+
+    # S-19: Matching progress information
+    step: str | None = None
+    progress: int | None = Field(default=None, ge=0, le=100)
+    step_message: str | None = None
 
 
 class PipelineRunResponse(BaseModel):
@@ -59,6 +64,7 @@ class PipelineRetryResponse(BaseModel):
     "/{run_id}",
     response_model=PipelineRunResponse,
 )
+
 def get_pipeline_run(
     run_id: str,
     db: Session = Depends(get_db),
@@ -71,7 +77,8 @@ def get_pipeline_run(
                 stage,
                 status,
                 started_at,
-                finished_at
+                finished_at,
+                config
             FROM pipeline_run
             WHERE run_id = :run_id
         """),
@@ -84,10 +91,44 @@ def get_pipeline_run(
             detail="Pipeline run not found",
         )
 
+    data = dict(row)
+    config = data.pop("config", {}) or {}
+
+    if not isinstance(config, dict):
+        config = {}
+
+    progress = config.get("progress")
+
+    # Validate the stored progress value
+    if type(progress) is not int or not 0 <= progress <= 100:
+        progress = None
+
+    step = config.get("step")
+    if not isinstance(step, str) or not step.strip():
+        step = None
+
+    step_message = config.get("step_message")
+    if not isinstance(step_message, str) or not step_message.strip():
+        step_message = None
+
+    # Historical runs without initialized progress metadata must retain nulls.
+    # Only initialized successful runs are normalized to the final step.
+    has_progress_metadata = any(
+        value is not None for value in (step, progress, step_message)
+    )
+    if data["status"] == "success" and has_progress_metadata:
+        progress = 100
+        step = "done"
+        step_message = step_message or "Matching completed"
+
+    data["step"] = step
+    data["progress"] = progress
+    data["step_message"] = step_message
+
     return {
         "code": 0,
         "message": "success",
-        "data": dict(row),
+        "data": data,
     }
 
 

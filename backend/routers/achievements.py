@@ -1,5 +1,5 @@
 # ============================================================
-# 科研成果查询 API
+# 科研成果列表与详情查询 API（v0.3.0 兼容 v0.1.2）
 #
 # 功能说明：
 # 1. 提供科研成果列表与详情查询接口
@@ -7,7 +7,7 @@
 # 3. 支持发布状态筛选（all / unpublished / mine）及分页查询
 # 4. 聚合成果标签、技术成熟度、中文能力画像和抽取结果
 # 5. 保留原始摘要与证据信息，未知 TRL 不得填充为 0
-# 6. 按照数据 API v0.1.2 契约返回标准响应结构
+# 6. 保留既有 API 响应结构，兼容新增自由发布的记录
 #
 # 数据来源：achievement、achievement_tag、
 #           achievement_text、achievement_extraction
@@ -58,7 +58,7 @@ class AchievementSummary(BaseModel):
     is_simulated: bool
     dataset_version: str
 
-    # Sprint 2 publication fields
+    # 兼容原有发布接口与 S-19 自由新建记录的发布归属字段
     publisher_user_id: str | None = None
     published_at: datetime | None = None
 

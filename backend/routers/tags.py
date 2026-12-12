@@ -1,16 +1,15 @@
 # ============================================================
-# 成果与企业需求标签查询 API
+# 成果与企业需求标签查询 API（v0.3.0 兼容 v0.1.2）
 #
 # 功能说明：
 # 1. 查询科研成果和企业技术需求的标签
 # 2. 返回标签维度、编码、置信度、证据及审核状态
 # 3. 保留模型、Prompt 版本和标签创建时间
-# 4. 标签数据直接来自数据库，不生成或修改标签
-# 5. 记录不存在时返回 404
-# 6. 使用统一 API v0.1.2 响应格式
+# 4. 标签数据直接来自数据库，不在查询过程中生成或修改标签
+# 5. 记录不存在时返回 404，存在但无标签返回空列表
+# 6. 保持既有响应结构兼容性
 #
-# 数据来源：achievement、achievement_tag、
-#           demand、demand_tag
+# 数据来源：achievement、achievement_tag、demand、demand_tag
 # 接口：
 #   GET /api/v1/achievements/{achievement_id}/tags
 #   GET /api/v1/demands/{demand_id}/tags

@@ -2,8 +2,8 @@
 
 > 项目：技术转化智能匹配与产学研对接系统（课题 7，G04）
 > 版本：v0.3.0
-> 日期：2026-12-10
-> 状态：核心 API 已实现；自动化测试通过；最新真实 HTTP 冒烟测试 176 PASS / 0 FAIL / 0 SKIP（Gate 1/Gate 2 证据，2026-11-28 至 11-29），S-13 主匹配对双端查询通过
+> 日期：2026-12-12
+> 状态：S-19 认证、自由新建、DOI/PDF 导入、本人编辑、匹配重入队及任务进度查询 API 已实现；Mock 测试持续补充，真实数据库与匹配 Worker 端到端联调待验收。历史真实 HTTP 冒烟测试 176 PASS / 0 FAIL / 0 SKIP
 > 负责人：朱柔璇（BE1）
 
 ## 1. 项目概述
@@ -41,7 +41,8 @@
 - 支持匹配任务投递失败后的安全重试。
 - 支持合作意向创建、查询、确认、拒绝及模拟联系人访问。
 - 统一业务接口的响应格式及异常处理。
-- S-19 新增六个初始接口骨架；当前仅完成路由、请求/响应模型、权限及基础校验，合法请求尚以 `503 / 50301` 表示业务未就绪。
+- S-19 扩展注册、资料查询与修改、密码修改及管理员权限；实现自由新建成果/需求、DOI/OpenAlex 与 PDF/LLM 元数据导入、本人记录编辑、旧匹配置为 stale 与重新投递匹配任务。
+- 任务状态 API 新增 `step`、`progress`、`step_message` 响应字段。Worker 实时进度写入、最新数据库内容的重新向量化及重算仍需与匹配任务负责人联调。
 
 ## 2. 项目结构
 
@@ -253,7 +254,10 @@ curl http://127.0.0.1:8000/health
 |---|---|---|---|
 | POST | `/auth/login` | 用户登录并获取 JWT | 既有接口 |
 | GET | `/auth/me` | 查询当前认证用户 | 既有接口 |
-| POST | `/auth/register` | 自助注册科研/企业账号（公开） | **S-19 骨架** |
+| POST | `/auth/register` | 自助注册科研/企业账号（公开）并签发 JWT | **S-19 已实现** |
+| GET | `/auth/profile` | 查询当前用户资料（JWT） | **S-19 已实现** |
+| PATCH | `/auth/profile` | 修改当前用户允许编辑的资料（JWT） | **S-19 已实现** |
+| POST | `/auth/password` | 修改当前用户密码（JWT） | **S-19 已实现** |
 
 登录请求示例：
 
@@ -276,7 +280,9 @@ JWT 使用 HS256 签名，有效期为 2 小时。
 
 角色包括 `researcher`（科研人员）、`enterprise`（企业用户）和 `admin`（管理员）；**公开注册只允许前两种角色**。
 
-S-19 注册请求包含 `username`、`password`、`role`、`display_name`、`organization`，以及可选的 `contact_email`、`contact_phone`、`industry`、`region`。至少填写一项联系方式；邮箱、联系方式长度及行业/地区枚举按 v0.3.0 冻结契约校验。当前输入合法时仍返回 `503 / 50301`，尚未创建账号或签发 Token。
+S-19 注册请求包含 `username`、`password`、`role`、`display_name`、`organization`，以及可选的 `contact_email`、`contact_phone`、`industry`、`region`。至少填写一项联系方式；邮箱、联系方式长度及行业/地区枚举按 v0.3.0 冻结契约校验。注册成功后，对科研人员创建 `app_user`，对企业用户在同一事务中同时创建 `enterprise` 档案并关联 `app_user.enterprise_id`，随后签发 JWT。重复用户名或数据库唯一性冲突返回 409。
+
+`GET /auth/profile` 返回当前用户组织、联系方式、企业关联及演示标记；`PATCH /auth/profile` 仅允许修改受控个人资料字段，不允许修改 `user_id`、`role` 或 `enterprise_id`；`POST /auth/password` 验证原密码后更新 PBKDF2-SHA256 哈希。`require_role("admin")` 支持管理员权限校验，公开注册不允许申请 `admin` 角色。
 
 ### 4.2 科研成果与企业需求
 
@@ -286,10 +292,12 @@ S-19 注册请求包含 `username`、`password`、`role`、`display_name`、`org
 | GET | `/achievements/{achievement_id}` | 科研成果详情 | 既有接口 |
 | GET | `/demands` | 企业需求列表及筛选 | 既有接口 |
 | GET | `/demands/{demand_id}` | 企业需求详情 | 既有接口 |
-| POST | `/achievements/import/doi` | DOI 导入 OpenAlex 预填草案（researcher） | **S-19 骨架** |
-| POST | `/achievements/import/pdf` | PDF 上传及预填草案（researcher） | **S-19 骨架** |
-| POST | `/achievements/create` | 自由新建成果（researcher） | **S-19 骨架** |
-| POST | `/demands/create` | 自由新建需求（enterprise） | **S-19 骨架** |
+| POST | `/achievements/import/doi` | DOI 导入 OpenAlex 元数据草案（researcher） | **S-19 已实现** |
+| POST | `/achievements/import/pdf` | PDF 文本与 LLM 元数据草案提取（researcher） | **S-19 已实现** |
+| POST | `/achievements/create` | 自由新建成果并提交匹配任务（researcher） | **S-19 已实现** |
+| POST | `/demands/create` | 自由新建需求并提交匹配任务（enterprise） | **S-19 已实现** |
+| PUT | `/achievements/{achievement_id}` | 本人编辑成果、置旧匹配失效并重新入队（researcher） | **S-19 API 已实现** |
+| PUT | `/demands/{demand_id}` | 本人编辑需求、置旧匹配失效并重新入队（enterprise） | **S-19 API 已实现** |
 
 列表接口支持分页：
 
@@ -303,7 +311,15 @@ S-19 注册请求包含 `username`、`password`、`role`、`display_name`、`org
 
 发布状态筛选支持 `all`、`unpublished` 和 `mine`。
 
-S-19 的 DOI/PDF 导入接口按契约返回**预填草案，不直接写库**；PDF 上传采用 `multipart/form-data` 字段 `file`，限制 10 MiB，非 PDF 返回 `415 / 41501`、超限返回 `413 / 41301`、无效内容返回 `422 / 42201`。当前尚未接入 OpenAlex / PDF 正文提取 / LLM；通过已有校验后返回 `503 / 50301`。`/create` 路由与既有 `POST /achievements`、`POST /demands`（存量绑定发布）为**不同入口**，当前新建接口还未落库或触发任务。
+S-19 DOI/PDF 导入接口返回**预填草案，不直接写入业务数据库、不触发匹配**。DOI 接口支持常见 DOI 格式规范化、OpenAlex 查询与摘要重建；无效 DOI 返回 422，记录不存在返回 404，上游服务错误返回 502。PDF 接口采用 `multipart/form-data` 的 `file` 字段，限制 **10 MiB（10 × 1024 × 1024 字节）**，检查 MIME、文件名、PDF 文件头及可提取文本；仅提取前 3 页，随后通过现有 DashScope 客户端生成标题、摘要及可选技术领域、TRL、技术指标建议。非 PDF 返回 415，超限返回 413，空文件/损坏/加密/可提取文本不足返回 422，上游 LLM 失败返回 502。实际调用需配置 `.env` 中的 `DASHSCOPE_API_KEY`，自动化测试使用 Mock 避免消耗 API 调用额度。
+
+自由新建 `/achievements/create` 与 `/demands/create` 和原有 `POST /achievements`、`POST /demands`（存量绑定发布）为**不同入口**：新建接口验证 JWT/角色、写入业务记录和主技术标签、创建 `match_dispatch`，事务提交后投递 Celery，并返回业务 ID 与 `run_id`。可选字段都会落库：`application_scenarios` / `cooperation_modes` 先做枚举与去重校验，再以 `method='human'`、`review_status='pending'` 写入 `achievement_tag`；`trl` / `key_metrics` 写入 `achievement_extraction`，并在同一事务内先插一条 `stage='extract'` 的 provenance `pipeline_run` 满足 `extraction_run_id` 外键。
+
+本人编辑 PUT 接口的字段白名单与 `/create` 对齐：成果可编辑 `title_original`、`abstract_original`、`primary_tech_field`、`source`、`source_id`、`doi`、`source_url`、`publication_year`、`type`、`language`、`trl`、`application_scenarios`、`cooperation_modes`、`key_metrics`；需求可编辑 `title`、`pain_point`、`expected_solution`、`required_trl`、`primary_tech_field`、`technical_metrics`、`budget_range`、`timeline`、`cooperation_modes`、`application_scenarios`、`region`、`valid_until`。
+
+编辑时先按字段与数据库现值比对（含 `achievement_tag` / `demand_tag`、`achievement_extraction` 等外挂表）：**提交值与现值完全一致时直接返回 `200` 且 `run_id: null`，不置 `is_stale`、不创建 `match_dispatch`、不调用 Celery**；只有命中核心匹配字段（成果 `title_original`/`abstract_original`/`primary_tech_field`/`trl`/`application_scenarios`/`cooperation_modes`/`key_metrics`，需求 `title`/`pain_point`/`expected_solution`/`required_trl`/`primary_tech_field`/`technical_metrics`/`application_scenarios`/`cooperation_modes`）才在同一事务内 `UPDATE match_score SET is_stale = true` 并插入待投递任务，提交后投递 Celery；非核心字段（成果 `source`/`source_id`/`doi`/`source_url`/`publication_year`/`type`/`language`，需求 `budget_range`/`timeline`/`region`/`valid_until`）只落库不重算。
+
+技术标签更新采用「先把旧主标签降级为 `is_primary=false`，再 `ON CONFLICT` 提升或插入新主标签」，不再删除旧标签记录；成果侧主标签写回 `review_status='pending'`（发布者不能靠编辑自审通过），需求侧沿用 `approved`。`trl` / `key_metrics` 的编辑同样先建 provenance `pipeline_run` 再 upsert `achievement_extraction`。**API 侧只保证失效标记与重新投递；Worker 读取最新 PostgreSQL 内容/embedding 并清 `is_stale` 由 S-18 的匹配任务负责。**
 
 ### 4.3 标签与分类
 
@@ -366,7 +382,7 @@ S-19 反馈请求包含 `rating`（`useful` / `neutral` / `irrelevant`）、不�
 }
 ```
 
-**本节仅描述兼容 v0.1.2 的存量绑定发布接口**：只支持发布数据库中已有且尚未发布的记录，`updates` 必须为空对象。自由新建使用 §4.2 的 `/achievements/create` / `/demands/create`，其 S-19 骨架暂未实现实际数据库写入。
+**本节仅描述兼容 v0.1.2 的存量绑定发布接口**：只支持发布数据库中已有且尚未发布的记录，`updates` 必须为空对象。S-19 的自由新建与本人编辑分别使用 §4.2 的 `/achievements/create`、`/demands/create` 和对应 PUT 路由，均在 API 侧实现数据库事务和匹配任务投递。
 
 发布成功后：
 
@@ -401,6 +417,11 @@ GET /api/v1/pipeline-runs/{run_id}
 - `status`
 - `started_at`
 - `finished_at`
+- `step`：当前处理步骤（可为 `null`）
+- `progress`：0–100 的进度值（可为 `null`）
+- `step_message`：当前步骤说明（可为 `null`）
+
+这三个新增字段从 `pipeline_run.config` JSONB 中读取，非法进度值安全置为 `null`。**历史任务或尚未初始化进度的任务三项均返回 `null`**；仅当任务已写入进度元数据且 `status='success'` 时，归一为 `step="done"`、`progress=100`。标准 `step` 枚举为 `queued(5) → extracting(25) → embedding(45) → matching_b2(65) → reranking(80) → matching_p1(92) → done(100)`，由 Worker 写入 `config`。
 
 状态查询读取数据库中的 `pipeline_run` 记录。任务刚提交但 Worker 尚未创建该记录时，查询可能暂时返回 404。
 
@@ -600,7 +621,17 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 
 自动化 pytest 用例通过 `tests/conftest.py` 提供仅供 Mock 测试的 `DATABASE_URL` 和 `JWT_SECRET` 默认占位值；不需要创建名为 `s2_mvp_ci_tests` 的数据库。API 运行、真实 HTTP 冒烟和数据库集成测试则必须使用实际可访问的开发数据库。Mock 用例不验证数据库表结构、SQL 执行或迁移是否已应用。
 
-S-19 骨架测试还应覆盖六条新增路由、角色权限、请求校验、PDF 的 413/415/422、合法请求的 503、以及静态 `/create` 与 `/import` 路由优先于动态 `/{id}` 的行为。现有历史测试数字不代表 S-19 已完成功能联调。
+S-19 自动化用例覆盖注册、企业档案关联、个人资料、密码修改、管理员权限、成果/需求创建、DOI/PDF 导入异常与字段清洗、PUT 编辑、旧匹配失效与任务投递、任务进度响应字段，以及静态 `/create`、`/import` 路由优先级。主要使用 Mock 数据库与 Celery，不访问真实 OpenAlex、DashScope、PostgreSQL 或 Redis。
+
+可单独运行以下用例：
+
+```bash
+.venv/bin/python -m pytest tests/test_auth_api.py tests/test_api_skeleton.py \\
+  tests/test_publishing_edit.py tests/test_pipeline_runs_progress.py \\
+  tests/test_api_contract.py tests/test_match_dispatch.py -v
+```
+
+**最新测试执行状态以本分支实际 pytest 输出为准；下方 2026-11-29 的通过数和覆盖率为历史基线，不代表 S-19 新增端点已通过真实数据库集成验收。**
 
 在项目根目录执行（macOS / Linux）：
 
@@ -759,8 +790,11 @@ docker compose ps
 
 当前 S-11 核心 API 已实现，Mock 自动化测试通过；最新真实只读 HTTP 冒烟测试 **176 项通过、0 项失败、0 项跳过**，覆盖认证、成果/需求/标签查询、双向匹配、合作意向与联系方式、已有 Celery 任务状态。Gate 1/Gate 2 证据另行覆盖真实发布 → Celery 匹配 → 双端推荐 → 意向确认的完整链路，以及 API/worker/web 重启后的状态持久化。
 
-尚未覆盖：
+尚未覆盖或尚待验证：
 
+- S-19 新建/编辑接口在真实 PostgreSQL 中的事务、约束、标签关联与完整 HTTP 集成验证（目前侧重 Mock 单测）。
+- 旧匹配 `is_stale=true` 后，Worker 使用最新数据库内容与 embedding 完成实际重算、清除失效标记。
+- `step`、`progress`、`step_message` 的 Worker 侧实时写入与持续更新（API 侧读取逻辑已实现）。
 - Redis 实际断连后的故障注入与恢复流程。
 - 并发任务投递及重复执行保护。
 - 更大数据量下的性能与稳定性。
@@ -785,3 +819,5 @@ docker compose ps
 | v0.1.2（2026-11-28） | 补充 S-11 后端 API 运行与测试说明、跨平台命令；更新 Stage 3 真实 HTTP 冒烟结果为 37 PASS / 0 FAIL / 0 SKIP；确认 S-13 主匹配对双端查询与已有任务状态核查通过，保留 Mock 测试范围说明。                                         | 朱柔璇（BE1） |
 | v0.1.2（2026-11-29） | 修复：将 HTTP 异常处理器注册到 `starlette.exceptions.HTTPException`，统一未知 API 路由的 HTTP 404 响应格式为 `code=40401`、`message="Not Found"`、`data=null`；补充 HTTP 405 业务码 `40501`；同步更新 API 契约测试与文档，保持现有业务异常处理行为不变。 | 朱柔璇（BE1） |
 | v0.3.0（2026-12-10） | 在原 S-11 文档对应章节补充 S-19 六条产品 API 骨架、权限与错误处理；明确既有存量绑定接口保持兼容，以及业务实现尚未完成。 | 朱柔璇（BE1） |
+| v0.3.0（2026-12-12） | 更新 S-19 认证、个人资料、密码修改、自由新建、DOI/PDF 导入、本人编辑、匹配重新投递及任务进度查询的实现说明；补充测试命令与 Worker/真实数据库联调限制，不改写历史冒烟和覆盖率数据。 | S-19 后端开发 |
+| v0.3.0（2026-12-12，评审修订） | 同步评审后的口径：编辑字段白名单与 `/create` 对齐、无实际变化不置 stale 不重算、`cooperation_modes` 归入核心匹配字段、主标签改降级+提升、新建可选字段落库、进度仅对已初始化任务归一为 `done`。 | 贾越（PM） |
