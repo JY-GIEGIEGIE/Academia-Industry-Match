@@ -25,6 +25,9 @@ from datetime import date, datetime, timedelta, timezone
 import re
 import asyncio
 import logging
+import os
+import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -804,6 +807,10 @@ def publish_demand(
 
 
 OPENALEX_URL = "https://api.openalex.org/works/"
+OPENALEX_TIMEOUT = 12
+OPENALEX_MAX_ATTEMPTS = 3
+OPENALEX_RETRY_STATUSES = {429, 503}
+OPENALEX_RETRY_DELAY = 0.25
 
 
 def normalize_doi(value: str) -> str:
@@ -839,41 +846,71 @@ def reconstruct_abstract(index: dict | None) -> str:
 
 
 def fetch_openalex_work(doi: str) -> dict:
+    """Fetch OpenAlex metadata with bounded retries for transient errors."""
+    # Validate before making any upstream request.
+    doi = normalize_doi(doi)
     url = OPENALEX_URL + urllib.parse.quote(
         f"https://doi.org/{doi}",
         safe="",
     )
 
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": "AcademiaIndustryMatch/0.3",
-        },
-    )
+    mailto = os.getenv("OPENALEX_MAILTO", "").strip()
+    if mailto:
+        url += "?" + urllib.parse.urlencode({"mailto": mailto})
 
-    try:
-        with urllib.request.urlopen(request, timeout=12) as response:
-            import json
-            return json.load(response)
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "AcademiaIndustryMatch/0.3",
+    }
+    if mailto:
+        headers["User-Agent"] += f" (mailto:{mailto})"
+    request = urllib.request.Request(url, headers=headers)
 
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
+    for attempt in range(OPENALEX_MAX_ATTEMPTS):
+        try:
+            with urllib.request.urlopen(request, timeout=OPENALEX_TIMEOUT) as response:
+                return json.load(response)
+
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise HTTPException(
+                    status_code=404,
+                    detail="DOI not found in OpenAlex",
+                ) from exc
+            if (
+                exc.code in OPENALEX_RETRY_STATUSES
+                and attempt < OPENALEX_MAX_ATTEMPTS - 1
+            ):
+                time.sleep(OPENALEX_RETRY_DELAY * (2 ** attempt))
+                continue
             raise HTTPException(
-                status_code=404,
-                detail="DOI not found in OpenAlex",
+                status_code=502,
+                detail="OpenAlex request failed",
             ) from exc
 
-        raise HTTPException(
-            status_code=502,
-            detail="OpenAlex request failed",
-        ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason = (
+                exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            )
+            retryable = isinstance(
+                reason, (TimeoutError, ConnectionError, socket.timeout)
+            )
+            if retryable and attempt < OPENALEX_MAX_ATTEMPTS - 1:
+                time.sleep(OPENALEX_RETRY_DELAY * (2 ** attempt))
+                continue
+            raise HTTPException(
+                status_code=502,
+                detail="OpenAlex is unavailable or returned invalid data",
+            ) from exc
 
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="OpenAlex is unavailable or returned invalid data",
-        ) from exc
+        except (ValueError, UnicodeError) as exc:
+            # A malformed response is not a transient connection failure.
+            raise HTTPException(
+                status_code=502,
+                detail="OpenAlex is unavailable or returned invalid data",
+            ) from exc
+
+    raise HTTPException(status_code=502, detail="OpenAlex request failed")
 
 
 @router.post(

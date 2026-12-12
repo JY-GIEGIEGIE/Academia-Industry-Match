@@ -1055,3 +1055,178 @@ def test_achievement_create_normalizes_doi_and_hash(researcher, db, creation_moc
         "10.1000/example", "W12345",
     )
     creation_mocks.assert_called_once()
+
+# -------- S-19 OpenAlex reliability regression tests --------
+
+import io
+from unittest.mock import MagicMock
+
+
+def openalex_http_error(status):
+    return urllib.error.HTTPError(
+        url="https://api.openalex.org/works/test",
+        code=status,
+        msg="Upstream error",
+        hdrs=None,
+        fp=None,
+    )
+
+
+def openalex_success_response():
+    response = MagicMock()
+    response.__enter__.return_value = io.BytesIO(
+        json.dumps({
+            "id": "https://openalex.org/W12345",
+            "title": "Battery Technology",
+            "abstract_inverted_index": {"Battery": [0], "research": [1]},
+        }).encode("utf-8")
+    )
+    return response
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_openalex_retries_transient_http_error(status):
+    from backend.routers.publishing import fetch_openalex_work
+
+    with (
+        patch("backend.routers.publishing.urllib.request.urlopen") as mock_get,
+        patch("backend.routers.publishing.time.sleep") as mock_sleep,
+    ):
+        mock_get.side_effect = [
+            openalex_http_error(status),
+            openalex_success_response(),
+        ]
+        work = fetch_openalex_work("10.1000/example")
+
+    assert work["title"] == "Battery Technology"
+    assert mock_get.call_count == 2
+    mock_sleep.assert_called_once_with(0.25)
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_openalex_retry_limit(status):
+    from fastapi import HTTPException
+    from backend.routers.publishing import fetch_openalex_work
+
+    with (
+        patch(
+            "backend.routers.publishing.urllib.request.urlopen",
+            side_effect=openalex_http_error(status),
+        ) as mock_get,
+        patch("backend.routers.publishing.time.sleep") as mock_sleep,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            fetch_openalex_work("10.1000/example")
+
+    assert exc.value.status_code == 502
+    assert mock_get.call_count == 3
+    assert [c.args[0] for c in mock_sleep.call_args_list] == [0.25, 0.5]
+
+
+@pytest.mark.parametrize("status,expected", [
+    (400, 502), (401, 502), (403, 502), (404, 404),
+])
+def test_openalex_does_not_retry_permanent_http_error(status, expected):
+    from fastapi import HTTPException
+    from backend.routers.publishing import fetch_openalex_work
+
+    with (
+        patch(
+            "backend.routers.publishing.urllib.request.urlopen",
+            side_effect=openalex_http_error(status),
+        ) as mock_get,
+        patch("backend.routers.publishing.time.sleep") as mock_sleep,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            fetch_openalex_work("10.1000/example")
+
+    assert exc.value.status_code == expected
+    mock_get.assert_called_once()
+    mock_sleep.assert_not_called()
+
+
+def test_openalex_retries_connection_timeout():
+    from backend.routers.publishing import fetch_openalex_work
+
+    with (
+        patch("backend.routers.publishing.urllib.request.urlopen") as mock_get,
+        patch("backend.routers.publishing.time.sleep") as mock_sleep,
+    ):
+        mock_get.side_effect = [
+            urllib.error.URLError(TimeoutError("timed out")),
+            openalex_success_response(),
+        ]
+        work = fetch_openalex_work("10.1000/example")
+
+    assert work["id"] == "https://openalex.org/W12345"
+    assert mock_get.call_count == 2
+    mock_sleep.assert_called_once_with(0.25)
+
+
+def test_openalex_timeout_retry_limit():
+    from fastapi import HTTPException
+    from backend.routers.publishing import fetch_openalex_work
+
+    with (
+        patch(
+            "backend.routers.publishing.urllib.request.urlopen",
+            side_effect=TimeoutError("timed out"),
+        ) as mock_get,
+        patch("backend.routers.publishing.time.sleep") as mock_sleep,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            fetch_openalex_work("10.1000/example")
+
+    assert exc.value.status_code == 502
+    assert mock_get.call_count == 3
+    assert mock_sleep.call_count == 2
+
+
+def test_openalex_invalid_doi_never_requests_upstream():
+    from fastapi import HTTPException
+    from backend.routers.publishing import fetch_openalex_work
+
+    with patch(
+        "backend.routers.publishing.urllib.request.urlopen"
+    ) as mock_get:
+        with pytest.raises(HTTPException) as exc:
+            fetch_openalex_work("invalid-doi")
+
+    assert exc.value.status_code == 422
+    mock_get.assert_not_called()
+
+
+def test_openalex_mailto_configuration(monkeypatch):
+    from backend.routers.publishing import fetch_openalex_work
+
+    monkeypatch.setenv("OPENALEX_MAILTO", "research@example.com")
+    with patch(
+        "backend.routers.publishing.urllib.request.urlopen",
+        return_value=openalex_success_response(),
+    ) as mock_get:
+        fetch_openalex_work("10.1000/example")
+
+    request = mock_get.call_args.args[0]
+    assert "mailto=research%40example.com" in request.full_url
+    assert "mailto:research@example.com" in request.get_header("User-agent")
+
+
+def test_openalex_invalid_json_not_retried():
+    from fastapi import HTTPException
+    from backend.routers.publishing import fetch_openalex_work
+
+    response = MagicMock()
+    response.__enter__.return_value = io.BytesIO(b"{invalid-json")
+    with (
+        patch(
+            "backend.routers.publishing.urllib.request.urlopen",
+            return_value=response,
+        ) as mock_get,
+        patch("backend.routers.publishing.time.sleep") as mock_sleep,
+    ):
+        with pytest.raises(HTTPException) as exc:
+            fetch_openalex_work("10.1000/example")
+
+    assert exc.value.status_code == 502
+    mock_get.assert_called_once()
+    mock_sleep.assert_not_called()
