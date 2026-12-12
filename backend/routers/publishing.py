@@ -394,13 +394,17 @@ class DemandUpdateRequest(BaseModel):
 
 # Classification follows the matching input: substantive descriptions,
 # technical conditions and applications affect recommendations.
+# Contract §3.2.5 lists cooperation_modes as a core matching field for both
+# objects: the demand side feeds P1's _demand_context, and both sides feed
+# the worker-facing tags, so editing it must invalidate old matches.
 ACHIEVEMENT_CORE_FIELDS = {
     "title_original", "abstract_original", "primary_tech_field", "trl",
-    "application_scenarios", "key_metrics",
+    "application_scenarios", "cooperation_modes", "key_metrics",
 }
 DEMAND_CORE_FIELDS = {
     "title", "pain_point", "expected_solution", "required_trl",
     "primary_tech_field", "technical_metrics", "application_scenarios",
+    "cooperation_modes",
 }
 
 ACHIEVEMENT_METADATA_FIELDS = {
@@ -410,7 +414,7 @@ ACHIEVEMENT_METADATA_FIELDS = {
 DEMAND_JSON_FIELDS = {
     "technical_metrics", "cooperation_modes", "application_scenarios",
 }
-DEMAND_NON_CORE_FIELDS = {"budget_range", "timeline", "cooperation_modes", "region", "valid_until"}
+DEMAND_NON_CORE_FIELDS = {"budget_range", "timeline", "region", "valid_until"}
 
 
 def _json_value(value):

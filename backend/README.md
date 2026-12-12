@@ -313,9 +313,13 @@ S-19 注册请求包含 `username`、`password`、`role`、`display_name`、`org
 
 S-19 DOI/PDF 导入接口返回**预填草案，不直接写入业务数据库、不触发匹配**。DOI 接口支持常见 DOI 格式规范化、OpenAlex 查询与摘要重建；无效 DOI 返回 422，记录不存在返回 404，上游服务错误返回 502。PDF 接口采用 `multipart/form-data` 的 `file` 字段，限制 **10 MiB（10 × 1024 × 1024 字节）**，检查 MIME、文件名、PDF 文件头及可提取文本；仅提取前 3 页，随后通过现有 DashScope 客户端生成标题、摘要及可选技术领域、TRL、技术指标建议。非 PDF 返回 415，超限返回 413，空文件/损坏/加密/可提取文本不足返回 422，上游 LLM 失败返回 502。实际调用需配置 `.env` 中的 `DASHSCOPE_API_KEY`，自动化测试使用 Mock 避免消耗 API 调用额度。
 
-自由新建 `/achievements/create` 与 `/demands/create` 和原有 `POST /achievements`、`POST /demands`（存量绑定发布）为**不同入口**：新建接口验证 JWT/角色、写入业务记录和主技术标签、创建 `match_dispatch`，事务提交后投递 Celery，并返回业务 ID 与 `run_id`。
+自由新建 `/achievements/create` 与 `/demands/create` 和原有 `POST /achievements`、`POST /demands`（存量绑定发布）为**不同入口**：新建接口验证 JWT/角色、写入业务记录和主技术标签、创建 `match_dispatch`，事务提交后投递 Celery，并返回业务 ID 与 `run_id`。可选字段都会落库：`application_scenarios` / `cooperation_modes` 先做枚举与去重校验，再以 `method='human'`、`review_status='pending'` 写入 `achievement_tag`；`trl` / `key_metrics` 写入 `achievement_extraction`，并在同一事务内先插一条 `stage='extract'` 的 provenance `pipeline_run` 满足 `extraction_run_id` 外键。
 
-本人编辑 PUT 接口目前开放受控字段：成果的 `title_original`、`abstract_original`、`primary_tech_field`；需求的 `title`、`pain_point`、`expected_solution`、`required_trl`、`primary_tech_field`。编辑时检查记录归属，更新内容哈希或技术标签，在同一事务中将关联 `match_score.is_stale` 置为 `true` 并插入待投递任务，提交后调用 Celery。**这仅保证 API 侧失效标记与重新投递；Worker 是否读取最新 PostgreSQL 内容/embedding 并重算，仍需匹配模块单独联调验证。**
+本人编辑 PUT 接口的字段白名单与 `/create` 对齐：成果可编辑 `title_original`、`abstract_original`、`primary_tech_field`、`source`、`source_id`、`doi`、`source_url`、`publication_year`、`type`、`language`、`trl`、`application_scenarios`、`cooperation_modes`、`key_metrics`；需求可编辑 `title`、`pain_point`、`expected_solution`、`required_trl`、`primary_tech_field`、`technical_metrics`、`budget_range`、`timeline`、`cooperation_modes`、`application_scenarios`、`region`、`valid_until`。
+
+编辑时先按字段与数据库现值比对（含 `achievement_tag` / `demand_tag`、`achievement_extraction` 等外挂表）：**提交值与现值完全一致时直接返回 `200` 且 `run_id: null`，不置 `is_stale`、不创建 `match_dispatch`、不调用 Celery**；只有命中核心匹配字段（成果 `title_original`/`abstract_original`/`primary_tech_field`/`trl`/`application_scenarios`/`cooperation_modes`/`key_metrics`，需求 `title`/`pain_point`/`expected_solution`/`required_trl`/`primary_tech_field`/`technical_metrics`/`application_scenarios`/`cooperation_modes`）才在同一事务内 `UPDATE match_score SET is_stale = true` 并插入待投递任务，提交后投递 Celery；非核心字段（成果 `source`/`source_id`/`doi`/`source_url`/`publication_year`/`type`/`language`，需求 `budget_range`/`timeline`/`region`/`valid_until`）只落库不重算。
+
+技术标签更新采用「先把旧主标签降级为 `is_primary=false`，再 `ON CONFLICT` 提升或插入新主标签」，不再删除旧标签记录；成果侧主标签写回 `review_status='pending'`（发布者不能靠编辑自审通过），需求侧沿用 `approved`。`trl` / `key_metrics` 的编辑同样先建 provenance `pipeline_run` 再 upsert `achievement_extraction`。**API 侧只保证失效标记与重新投递；Worker 读取最新 PostgreSQL 内容/embedding 并清 `is_stale` 由 S-18 的匹配任务负责。**
 
 ### 4.3 标签与分类
 
@@ -415,7 +419,7 @@ GET /api/v1/pipeline-runs/{run_id}
 - `progress`：0–100 的进度值（可为 `null`）
 - `step_message`：当前步骤说明（可为 `null`）
 
-这三个新增字段从 `pipeline_run.config` JSONB 中读取，非法进度值安全置为 `null`；历史记录没有这些字段时仍可查询。`success` 状态返回 100% 完成进度。**目前 API 已支持展示，实际执行中持续更新需要 Worker 写入 `config`，尚未在本 S-19 API 单元测试中证明。**
+这三个新增字段从 `pipeline_run.config` JSONB 中读取，非法进度值安全置为 `null`。**历史任务或尚未初始化进度的任务三项均返回 `null`**；仅当任务已写入进度元数据且 `status='success'` 时，归一为 `step="done"`、`progress=100`。标准 `step` 枚举为 `queued(5) → extracting(25) → embedding(45) → matching_b2(65) → reranking(80) → matching_p1(92) → done(100)`，由 Worker 写入 `config`。
 
 状态查询读取数据库中的 `pipeline_run` 记录。任务刚提交但 Worker 尚未创建该记录时，查询可能暂时返回 404。
 
@@ -814,3 +818,4 @@ docker compose ps
 | v0.1.2（2026-11-29） | 修复：将 HTTP 异常处理器注册到 `starlette.exceptions.HTTPException`，统一未知 API 路由的 HTTP 404 响应格式为 `code=40401`、`message="Not Found"`、`data=null`；补充 HTTP 405 业务码 `40501`；同步更新 API 契约测试与文档，保持现有业务异常处理行为不变。 | 朱柔璇（BE1） |
 | v0.3.0（2026-12-10） | 在原 S-11 文档对应章节补充 S-19 六条产品 API 骨架、权限与错误处理；明确既有存量绑定接口保持兼容，以及业务实现尚未完成。 | 朱柔璇（BE1） |
 | v0.3.0（2026-12-12） | 更新 S-19 认证、个人资料、密码修改、自由新建、DOI/PDF 导入、本人编辑、匹配重新投递及任务进度查询的实现说明；补充测试命令与 Worker/真实数据库联调限制，不改写历史冒烟和覆盖率数据。 | S-19 后端开发 |
+| v0.3.0（2026-12-12，评审修订） | 同步评审后的口径：编辑字段白名单与 `/create` 对齐、无实际变化不置 stale 不重算、`cooperation_modes` 归入核心匹配字段、主标签改降级+提升、新建可选字段落库、进度仅对已初始化任务归一为 `done`。 | 贾越（PM） |

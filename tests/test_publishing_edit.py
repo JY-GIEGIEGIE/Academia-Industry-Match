@@ -633,7 +633,7 @@ def test_mixed_core_and_non_core_demand_edit_dispatches(
         ({"application_scenarios": ["ev_power"]},
          "application_scenarios = CAST(:application_scenarios AS jsonb)", "application_scenarios", True),
         ({"cooperation_modes": ["joint_rd"]},
-         "cooperation_modes = CAST(:cooperation_modes AS jsonb)", "cooperation_modes", False),
+         "cooperation_modes = CAST(:cooperation_modes AS jsonb)", "cooperation_modes", True),
         ({"region": "other"}, "region = :region", "region", False),
         ({"valid_until": "2027-03-01"}, "valid_until = :valid_until", "valid_until", False),
     ],
@@ -673,7 +673,7 @@ def test_demand_extended_fields_persist_and_classify(
     "payload,expected_dimension,should_requeue",
     [
         ({"application_scenarios": ["ev_power"]}, "application_scenario", True),
-        ({"cooperation_modes": ["joint_rd"]}, "cooperation_mode", False),
+        ({"cooperation_modes": ["joint_rd"]}, "cooperation_mode", True),
     ],
 )
 def test_achievement_multi_tags_persist_and_classify(
