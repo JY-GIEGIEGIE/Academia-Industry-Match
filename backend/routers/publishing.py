@@ -1233,6 +1233,13 @@ def create_achievement(
     achievement_id = f"ach_user_{uuid4().hex[:12]}"
     run_id = f"run_{uuid4().hex}"
 
+    # OpenAlex records must retain their external identifier; never silently
+    # assign a manual_ source_id to an imported record.
+    if request.source == "openalex" and (
+        not (request.source_id or "").strip()
+        or request.source_id.startswith("manual_")
+    ):
+        raise HTTPException(status_code=422, detail="OpenAlex source_id is required")
     if request.source_id:
         source_id = request.source_id
     elif request.source == "user_pdf":
@@ -1253,7 +1260,9 @@ def create_achievement(
 
     achievement_type = request.type or "other"
     source_url = request.source_url or ""
-    doi = request.doi or None
+    # Use the same canonical form for import, create and edit to avoid
+    # bypassing DOI uniqueness through a URL/prefix representation.
+    doi = normalize_doi(request.doi) if request.doi is not None else None
 
     achievement_hash = content_hash(
         request.title_original,
@@ -1714,6 +1723,9 @@ def update_achievement(
             detail="Edited fields cannot be null",
         )
 
+    if "doi" in changes:
+        changes["doi"] = normalize_doi(changes["doi"])
+
     if "primary_tech_field" in changes:
         validate_tech_field(changes["primary_tech_field"])
     for key, dim in (("application_scenarios", "application_scenario"),
@@ -1754,6 +1766,23 @@ def update_achievement(
                 status_code=403,
                 detail="You do not own this achievement",
             )
+
+        # Validate the merged abstract, not just a newly supplied abstract:
+        # existing records may predate the current 30-character minimum.
+        merged_abstract = changes.get("abstract_original", record["abstract_original"])
+        if not isinstance(merged_abstract, str) or len(merged_abstract.strip()) < 30:
+            raise HTTPException(status_code=422, detail="Abstract must contain at least 30 characters")
+
+        # When switching to OpenAlex, require an external source_id; never
+        # reuse a generated manual_ identifier for that source.
+        effective_source = changes.get("source", record.get("source"))
+        effective_source_id = changes.get("source_id", record.get("source_id"))
+        if effective_source == "openalex" and (
+            not isinstance(effective_source_id, str)
+            or not effective_source_id.strip()
+            or effective_source_id.startswith("manual_")
+        ):
+            raise HTTPException(status_code=422, detail="OpenAlex source_id is required")
 
         # A no-op edit must not invalidate matches or create a Celery job.
         changed = changed_edit_fields(

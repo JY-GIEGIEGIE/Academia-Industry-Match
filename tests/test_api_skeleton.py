@@ -1009,3 +1009,49 @@ def test_achievement_create_optional_field_db_failure_rolls_back(
     db.rollback.assert_called_once()
     db.commit.assert_not_called()
     creation_mocks.assert_not_called()
+
+
+# -------- S-19 create metadata consistency --------
+
+@pytest.mark.parametrize("source_id", [None, "", "manual_bad"])
+def test_achievement_create_requires_source_id_for_openalex(researcher, db, creation_mocks, source_id):
+    response = researcher.post(
+        "/api/v1/achievements/create",
+        json={**ACHIEVEMENT_VALID, "source": "openalex", "source_id": source_id,
+              "doi": "10.1000/test"},
+    )
+    assert response.status_code == 422, response.text
+    db.execute.assert_not_called()
+    creation_mocks.assert_not_called()
+
+
+@pytest.mark.parametrize("doi", ["not-a-doi", "10.3/short", "https://doi.org/wrong", ""])
+def test_achievement_create_rejects_invalid_doi(researcher, db, creation_mocks, doi):
+    response = researcher.post(
+        "/api/v1/achievements/create", json={**ACHIEVEMENT_VALID, "doi": doi}
+    )
+    assert response.status_code == 422, response.text
+    db.execute.assert_not_called()
+    creation_mocks.assert_not_called()
+
+
+def test_achievement_create_normalizes_doi_and_hash(researcher, db, creation_mocks):
+    from backend.routers.publishing import content_hash
+
+    response = researcher.post(
+        "/api/v1/achievements/create",
+        json={**ACHIEVEMENT_VALID, "source": "openalex", "source_id": "W12345",
+              "doi": "https://doi.org/10.1000%2Fexample"},
+    )
+    assert response.status_code == 200, response.text
+    rows = [c.args[1] for c in db.execute.call_args_list
+            if "INSERT INTO achievement (" in str(c.args[0])]
+    assert len(rows) == 1
+    assert rows[0]["source_id"] == "W12345"
+    assert rows[0]["doi"] == "10.1000/example"
+    assert rows[0]["content_hash"] == content_hash(
+        ACHIEVEMENT_VALID["title_original"],
+        ACHIEVEMENT_VALID["abstract_original"],
+        "10.1000/example", "W12345",
+    )
+    creation_mocks.assert_called_once()
