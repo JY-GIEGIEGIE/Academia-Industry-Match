@@ -266,6 +266,7 @@ class AchievementCreateRequest(BaseModel):
 class AchievementCreateData(BaseModel):
     achievement_id: str
     run_id: str
+    dispatch_status: Literal["submitted", "retryable"] = "submitted"
 
 
 class AchievementCreateResponse(BaseModel):
@@ -319,6 +320,7 @@ class DemandCreateRequest(BaseModel):
 class DemandCreateData(BaseModel):
     demand_id: str
     run_id: str
+    dispatch_status: Literal["submitted", "retryable"] = "submitted"
 
 
 class DemandCreateResponse(BaseModel):
@@ -1227,6 +1229,21 @@ def detect_language(title: str, abstract: str) -> str:
     return "unknown"
 
 
+
+def submit_created_matching_job(db: Session, run_id: str) -> Literal["submitted", "retryable"]:
+    """Return dispatch status without losing an already committed created record.
+
+    The dispatch service persists retryable before raising HTTP 503. Other
+    failures must still surface instead of being misreported as retryable.
+    """
+    try:
+        submit_matching_job(db, run_id)
+    except HTTPException as exc:
+        if exc.status_code != 503:
+            raise
+        return "retryable"
+    return "submitted"
+
 # ---------- S-19: Achievement creation endpoint ----------
 
 @router.post(
@@ -1453,7 +1470,7 @@ def create_achievement(
         db.rollback()
         raise
 
-    submit_matching_job(db, run_id)
+    dispatch_status = submit_created_matching_job(db, run_id)
 
     return {
         "code": 0,
@@ -1461,6 +1478,7 @@ def create_achievement(
         "data": {
             "achievement_id": achievement_id,
             "run_id": run_id,
+            "dispatch_status": dispatch_status,
         },
     }
 
@@ -1723,16 +1741,16 @@ def create_demand(
         db.rollback()
         raise
 
-    # Submit matching job after successful commit
-    submit_matching_job(db, run_id)
+    # Submission failure does not invalidate the already committed record.
+    dispatch_status = submit_created_matching_job(db, run_id)
 
-    # Return response
     return {
         "code": 0,
         "message": "success",
         "data": {
             "demand_id": demand_id,
             "run_id": run_id,
+            "dispatch_status": dispatch_status,
         },
     }
 
