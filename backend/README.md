@@ -335,6 +335,8 @@ S-19 的 DOI/PDF 导入接口按契约返回**预填草案，不直接写库**�
 
 匹配结果由 S-10 计算并写入数据库，S-11 仅负责查询和数据返回。
 
+> 匹配引擎（`backend/tasks.py` 的 Celery Worker）已从「读取 `data/processed/*.jsonl`」迁移为「直接从 PostgreSQL（含 pgvector）加载目标与异侧全量数据」，运行时不再依赖 `data/processed` 目录；Worker 容器无需挂载或维护该数据目录。
+
 S-19 反馈请求包含 `rating`（`useful` / `neutral` / `irrelevant`）、不重复的枚举数组 `reason_tags` 和可选 `comment`（最多 300 字）。目前仅校验 JWT 与请求数据，尚未持久化反馈，合法请求返回 `503 / 50301`。
 
 ## 5. 发布与异步匹配
