@@ -790,3 +790,32 @@ def test_primary_tag_update_keeps_existing_tag_history():
         assert "evidence" not in calls[1][0].split("DO UPDATE")[1]
         assert "model" not in calls[1][0].split("DO UPDATE")[1]
         assert calls[1][1]["review_status"] == status
+
+
+def test_invalidate_and_enqueue_reuses_shared_dispatch_helper():
+    """The stale-match update and insert must use the shared helper."""
+    from unittest.mock import MagicMock, patch
+    from backend.routers import publishing
+
+    db = MagicMock()
+    with patch.object(publishing, "insert_match_dispatch") as insert:
+        run_id = publishing.invalidate_and_enqueue(
+            db, "achievement", "ach_test", "user_research_demo"
+        )
+
+    assert run_id.startswith("run_")
+    insert.assert_called_once_with(
+        db, run_id, "achievement", "ach_test", "user_research_demo"
+    )
+    statements = [str(x.args[0]) for x in db.execute.call_args_list]
+    assert len(statements) == 1
+    assert "UPDATE match_score" in statements[0]
+
+
+def test_shared_content_hash_matches_creation_normalization():
+    import hashlib
+    from backend.routers.publishing import content_hash
+
+    assert content_hash(" First ", " Second ", None) == hashlib.sha256(
+        b"First|Second|"
+    ).hexdigest()

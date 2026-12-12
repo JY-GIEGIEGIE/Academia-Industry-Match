@@ -52,14 +52,6 @@ from scripts.common.llm_client import DashScopeClient, LlmClientError
 
 router = APIRouter(prefix="/api/v1", tags=["Publishing"])
 
-CELERY_RETRY_POLICY = {
-    "max_retries": 3,
-    "interval_start": 0,
-    "interval_step": 1,
-    "interval_max": 3,
-}
-
-
 def error_responses(role_description: str):
     return {
         401: {
@@ -649,30 +641,7 @@ def invalidate_and_enqueue(
 
     run_id = f"run_{uuid4().hex}"
 
-    db.execute(
-        text("""
-            INSERT INTO match_dispatch (
-                run_id,
-                object_type,
-                object_id,
-                publisher_user_id,
-                dispatch_status
-            )
-            VALUES (
-                :run_id,
-                :object_type,
-                :object_id,
-                :user_id,
-                'pending'
-            )
-        """),
-        {
-            "run_id": run_id,
-            "object_type": object_type,
-            "object_id": object_id,
-            "user_id": user_id,
-        },
-    )
+    insert_match_dispatch(db, run_id, object_type, object_id, user_id)
 
     return run_id
 
@@ -1203,15 +1172,6 @@ async def import_achievement_pdf(
     }
 
 
-def generate_content_hash(*values: str | None) -> str:
-    normalized = "|".join(
-        (value or "").strip() for value in values
-    )
-    return hashlib.sha256(
-        normalized.encode("utf-8")
-    ).hexdigest()
-
-
 def detect_language(title: str, abstract: str) -> str:
     combined = title + " " + abstract
 
@@ -1295,7 +1255,7 @@ def create_achievement(
     source_url = request.source_url or ""
     doi = request.doi or None
 
-    achievement_hash = generate_content_hash(
+    achievement_hash = content_hash(
         request.title_original,
         request.abstract_original,
         doi,
@@ -1684,29 +1644,13 @@ def create_demand(
             },
         )
 
-        # Insert pending matching dispatch
-        db.execute(
-            text("""
-                INSERT INTO match_dispatch (
-                    run_id,
-                    object_type,
-                    object_id,
-                    publisher_user_id,
-                    dispatch_status
-                )
-                VALUES (
-                    :run_id,
-                    'demand',
-                    :demand_id,
-                    :user_id,
-                    'pending'
-                )
-            """),
-            {
-                "run_id": run_id,
-                "demand_id": demand_id,
-                "user_id": user["user_id"],
-            },
+        # Insert pending matching dispatch via the shared helper.
+        insert_match_dispatch(
+            db=db,
+            run_id=run_id,
+            object_type="demand",
+            object_id=demand_id,
+            user_id=user["user_id"],
         )
 
         # Commit all three inserts atomically
