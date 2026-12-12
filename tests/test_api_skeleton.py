@@ -9,7 +9,7 @@
 # 5. 检查成果、需求及匹配反馈的字段和枚举约束
 # 6. 验证 401 / 403 / 413 / 415 / 422 / 503 错误响应
 # 7. 检查静态路由优先级，防止被动态 /{id} 路由捕获
-# 8. 确认注册与成果/需求创建成功返回 200，未实现的接口仍返回 503 / 50301
+# 8. 验证创建成功或匹配投递失败时均返回业务 ID、run_id 与投递状态
 # 9. DOI 不存在时返回 404
 # 10. DOI 格式错误时返回 422
 # 11. OpenAlex 服务不可用时返回 502
@@ -245,6 +245,7 @@ def test_achievement_create_skeleton(researcher, db, creation_mocks):
     assert response.json()["code"] == 0
     assert response.json()["data"]["achievement_id"].startswith("ach_user_")
     assert response.json()["data"]["run_id"].startswith("run_")
+    assert response.json()["data"]["dispatch_status"] == "submitted"
     check_creation_writes(db, table="achievement", tag_table="achievement_tag",
                           object_id="achievement_id", user_id="user_research_demo")
     creation_mocks.assert_called_once_with(db, response.json()["data"]["run_id"])
@@ -277,6 +278,7 @@ def test_demand_create_skeleton(enterprise, db, creation_mocks):
     assert response.json()["code"] == 0
     assert response.json()["data"]["demand_id"].startswith("dem_user_")
     assert response.json()["data"]["run_id"].startswith("run_")
+    assert response.json()["data"]["dispatch_status"] == "submitted"
     check_creation_writes(db, table="demand", tag_table="demand_tag",
                           object_id="demand_id", user_id="user_enterprise_demo")
     creation_mocks.assert_called_once_with(db, response.json()["data"]["run_id"])
@@ -1009,3 +1011,64 @@ def test_achievement_create_optional_field_db_failure_rolls_back(
     db.rollback.assert_called_once()
     db.commit.assert_not_called()
     creation_mocks.assert_not_called()
+
+
+# ---------- S-19: Created record remains accessible if broker is down ----------
+
+@pytest.mark.parametrize("route,body,role,id_field", [
+    ("/api/v1/achievements/create", ACHIEVEMENT_VALID, "researcher", "achievement_id"),
+    ("/api/v1/demands/create", DEMAND_VALID, "enterprise", "demand_id"),
+])
+def test_create_broker_unavailable_returns_retryable_with_ids(
+    client, login_as, db, creation_mocks, route, body, role, id_field
+):
+    from fastapi import HTTPException
+
+    login_as({
+        "user_id": f"test_{role}",
+        "username": "test",
+        "role": role,
+        "display_name": "Test",
+    })
+    creation_mocks.side_effect = HTTPException(503, "Broker unavailable")
+
+    response = client.post(route, json=body)
+
+    assert response.status_code == 200, response.text
+    result = response.json()["data"]
+    assert result[id_field].startswith("ach_user_" if role == "researcher" else "dem_user_")
+    assert result["run_id"].startswith("run_")
+    assert result["dispatch_status"] == "retryable"
+    db.commit.assert_called_once()  # creation transaction is already committed
+    db.rollback.assert_not_called()
+    creation_mocks.assert_called_once_with(db, result["run_id"])
+
+
+@pytest.mark.parametrize("route,body,role", [
+    ("/api/v1/achievements/create", ACHIEVEMENT_VALID, "researcher"),
+    ("/api/v1/demands/create", DEMAND_VALID, "enterprise"),
+])
+def test_create_dispatch_conflict_is_not_reported_as_retryable(
+    client, login_as, db, creation_mocks, route, body, role
+):
+    from fastapi import HTTPException
+
+    login_as({
+        "user_id": f"test_{role}",
+        "username": "test",
+        "role": role,
+        "display_name": "Test",
+    })
+    creation_mocks.side_effect = HTTPException(409, "Not retryable")
+    response = client.post(route, json=body)
+    assert response.status_code == 409
+    db.commit.assert_called_once()
+
+
+def test_create_response_contract_includes_dispatch_status():
+    schemas = app.openapi()["components"]["schemas"]
+    for model in ("AchievementCreateData", "DemandCreateData"):
+        status = schemas[model]["properties"]["dispatch_status"]
+        # Accept both the inline enum and a referenced Literal definition.
+        assert "dispatch_status" in schemas[model]["properties"]
+        assert "submitted" in str(status) or "enum" in str(status)
