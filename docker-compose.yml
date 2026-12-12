@@ -57,6 +57,12 @@ services:
       JWT_SECRET: ${JWT_SECRET:-dev-only-change-me-32-bytes-minimum}
       CELERY_BROKER_URL: redis://redis:6379/0
       CELERY_RESULT_BACKEND: redis://redis:6379/1
+      # S-19：DOI/PDF 导入的 LLM 预填在 API 进程内执行（backend/routers/publishing.py），
+      # 与 worker 共用同一套百炼配置；api 缺 key 时 /api/v1/achievements/import/pdf 会返回 502。
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
+      DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      DASHSCOPE_NATIVE_BASE_URL: ${DASHSCOPE_NATIVE_BASE_URL:-https://dashscope.aliyuncs.com/api/v1}
+      QWEN_CHAT_MODEL: ${QWEN_CHAT_MODEL:-qwen3.8-flash}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
