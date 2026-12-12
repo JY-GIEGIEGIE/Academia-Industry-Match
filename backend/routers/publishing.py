@@ -25,6 +25,9 @@ from datetime import date, datetime, timedelta, timezone
 import re
 import asyncio
 import logging
+import os
+import socket
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -51,14 +54,6 @@ from backend.routers.taxonomy import DIMENSIONS
 from scripts.common.llm_client import DashScopeClient, LlmClientError
 
 router = APIRouter(prefix="/api/v1", tags=["Publishing"])
-
-CELERY_RETRY_POLICY = {
-    "max_retries": 3,
-    "interval_start": 0,
-    "interval_step": 1,
-    "interval_max": 3,
-}
-
 
 def error_responses(role_description: str):
     return {
@@ -649,30 +644,7 @@ def invalidate_and_enqueue(
 
     run_id = f"run_{uuid4().hex}"
 
-    db.execute(
-        text("""
-            INSERT INTO match_dispatch (
-                run_id,
-                object_type,
-                object_id,
-                publisher_user_id,
-                dispatch_status
-            )
-            VALUES (
-                :run_id,
-                :object_type,
-                :object_id,
-                :user_id,
-                'pending'
-            )
-        """),
-        {
-            "run_id": run_id,
-            "object_type": object_type,
-            "object_id": object_id,
-            "user_id": user_id,
-        },
-    )
+    insert_match_dispatch(db, run_id, object_type, object_id, user_id)
 
     return run_id
 
@@ -835,6 +807,10 @@ def publish_demand(
 
 
 OPENALEX_URL = "https://api.openalex.org/works/"
+OPENALEX_TIMEOUT = 12
+OPENALEX_MAX_ATTEMPTS = 3
+OPENALEX_RETRY_STATUSES = {429, 503}
+OPENALEX_RETRY_DELAY = 0.25
 
 
 def normalize_doi(value: str) -> str:
@@ -870,41 +846,71 @@ def reconstruct_abstract(index: dict | None) -> str:
 
 
 def fetch_openalex_work(doi: str) -> dict:
+    """Fetch OpenAlex metadata with bounded retries for transient errors."""
+    # Validate before making any upstream request.
+    doi = normalize_doi(doi)
     url = OPENALEX_URL + urllib.parse.quote(
         f"https://doi.org/{doi}",
         safe="",
     )
 
-    request = urllib.request.Request(
-        url,
-        headers={
-            "Accept": "application/json",
-            "User-Agent": "AcademiaIndustryMatch/0.3",
-        },
-    )
+    mailto = os.getenv("OPENALEX_MAILTO", "").strip()
+    if mailto:
+        url += "?" + urllib.parse.urlencode({"mailto": mailto})
 
-    try:
-        with urllib.request.urlopen(request, timeout=12) as response:
-            import json
-            return json.load(response)
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "AcademiaIndustryMatch/0.3",
+    }
+    if mailto:
+        headers["User-Agent"] += f" (mailto:{mailto})"
+    request = urllib.request.Request(url, headers=headers)
 
-    except urllib.error.HTTPError as exc:
-        if exc.code == 404:
+    for attempt in range(OPENALEX_MAX_ATTEMPTS):
+        try:
+            with urllib.request.urlopen(request, timeout=OPENALEX_TIMEOUT) as response:
+                return json.load(response)
+
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                raise HTTPException(
+                    status_code=404,
+                    detail="DOI not found in OpenAlex",
+                ) from exc
+            if (
+                exc.code in OPENALEX_RETRY_STATUSES
+                and attempt < OPENALEX_MAX_ATTEMPTS - 1
+            ):
+                time.sleep(OPENALEX_RETRY_DELAY * (2 ** attempt))
+                continue
             raise HTTPException(
-                status_code=404,
-                detail="DOI not found in OpenAlex",
+                status_code=502,
+                detail="OpenAlex request failed",
             ) from exc
 
-        raise HTTPException(
-            status_code=502,
-            detail="OpenAlex request failed",
-        ) from exc
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            reason = (
+                exc.reason if isinstance(exc, urllib.error.URLError) else exc
+            )
+            retryable = isinstance(
+                reason, (TimeoutError, ConnectionError, socket.timeout)
+            )
+            if retryable and attempt < OPENALEX_MAX_ATTEMPTS - 1:
+                time.sleep(OPENALEX_RETRY_DELAY * (2 ** attempt))
+                continue
+            raise HTTPException(
+                status_code=502,
+                detail="OpenAlex is unavailable or returned invalid data",
+            ) from exc
 
-    except (urllib.error.URLError, TimeoutError, ValueError) as exc:
-        raise HTTPException(
-            status_code=502,
-            detail="OpenAlex is unavailable or returned invalid data",
-        ) from exc
+        except (ValueError, UnicodeError) as exc:
+            # A malformed response is not a transient connection failure.
+            raise HTTPException(
+                status_code=502,
+                detail="OpenAlex is unavailable or returned invalid data",
+            ) from exc
+
+    raise HTTPException(status_code=502, detail="OpenAlex request failed")
 
 
 @router.post(
@@ -1203,15 +1209,6 @@ async def import_achievement_pdf(
     }
 
 
-def generate_content_hash(*values: str | None) -> str:
-    normalized = "|".join(
-        (value or "").strip() for value in values
-    )
-    return hashlib.sha256(
-        normalized.encode("utf-8")
-    ).hexdigest()
-
-
 def detect_language(title: str, abstract: str) -> str:
     combined = title + " " + abstract
 
@@ -1273,6 +1270,13 @@ def create_achievement(
     achievement_id = f"ach_user_{uuid4().hex[:12]}"
     run_id = f"run_{uuid4().hex}"
 
+    # OpenAlex records must retain their external identifier; never silently
+    # assign a manual_ source_id to an imported record.
+    if request.source == "openalex" and (
+        not (request.source_id or "").strip()
+        or request.source_id.startswith("manual_")
+    ):
+        raise HTTPException(status_code=422, detail="OpenAlex source_id is required")
     if request.source_id:
         source_id = request.source_id
     elif request.source == "user_pdf":
@@ -1293,9 +1297,11 @@ def create_achievement(
 
     achievement_type = request.type or "other"
     source_url = request.source_url or ""
-    doi = request.doi or None
+    # Use the same canonical form for import, create and edit to avoid
+    # bypassing DOI uniqueness through a URL/prefix representation.
+    doi = normalize_doi(request.doi) if request.doi is not None else None
 
-    achievement_hash = generate_content_hash(
+    achievement_hash = content_hash(
         request.title_original,
         request.abstract_original,
         doi,
@@ -1684,29 +1690,13 @@ def create_demand(
             },
         )
 
-        # Insert pending matching dispatch
-        db.execute(
-            text("""
-                INSERT INTO match_dispatch (
-                    run_id,
-                    object_type,
-                    object_id,
-                    publisher_user_id,
-                    dispatch_status
-                )
-                VALUES (
-                    :run_id,
-                    'demand',
-                    :demand_id,
-                    :user_id,
-                    'pending'
-                )
-            """),
-            {
-                "run_id": run_id,
-                "demand_id": demand_id,
-                "user_id": user["user_id"],
-            },
+        # Insert pending matching dispatch via the shared helper.
+        insert_match_dispatch(
+            db=db,
+            run_id=run_id,
+            object_type="demand",
+            object_id=demand_id,
+            user_id=user["user_id"],
         )
 
         # Commit all three inserts atomically
@@ -1770,6 +1760,9 @@ def update_achievement(
             detail="Edited fields cannot be null",
         )
 
+    if "doi" in changes:
+        changes["doi"] = normalize_doi(changes["doi"])
+
     if "primary_tech_field" in changes:
         validate_tech_field(changes["primary_tech_field"])
     for key, dim in (("application_scenarios", "application_scenario"),
@@ -1810,6 +1803,23 @@ def update_achievement(
                 status_code=403,
                 detail="You do not own this achievement",
             )
+
+        # Validate the merged abstract, not just a newly supplied abstract:
+        # existing records may predate the current 30-character minimum.
+        merged_abstract = changes.get("abstract_original", record["abstract_original"])
+        if not isinstance(merged_abstract, str) or len(merged_abstract.strip()) < 30:
+            raise HTTPException(status_code=422, detail="Abstract must contain at least 30 characters")
+
+        # When switching to OpenAlex, require an external source_id; never
+        # reuse a generated manual_ identifier for that source.
+        effective_source = changes.get("source", record.get("source"))
+        effective_source_id = changes.get("source_id", record.get("source_id"))
+        if effective_source == "openalex" and (
+            not isinstance(effective_source_id, str)
+            or not effective_source_id.strip()
+            or effective_source_id.startswith("manual_")
+        ):
+            raise HTTPException(status_code=422, detail="OpenAlex source_id is required")
 
         # A no-op edit must not invalidate matches or create a Celery job.
         changed = changed_edit_fields(
