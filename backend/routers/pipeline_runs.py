@@ -1,18 +1,17 @@
 # ============================================================
-# 匹配任务状态查询与投递恢复 API（v0.3.0 / S-19）
+# 匹配任务状态查询 API
 #
 # 功能说明：
-# 1. 根据 run_id 查询已开始执行的匹配任务状态与开始/完成时间
-# 2. 从 pipeline_run.config 读取 step、progress（0–100）和 step_message
-# 3. 兼容缺少进度字段的旧记录；成功状态的进度对外显示为 100
-# 4. 通过 JWT 认证限制访问，不向前端暴露内部配置和日志
-# 5. 支持原发布者重试投递失败或超时卡住、尚未启动的匹配任务
-# 6. 注意：此模块仅读取进度，Worker 侧需负责实际进度写入
+# 1. 根据 run_id 查询异步匹配任务的执行状态
+# 2. 返回任务 ID、阶段、状态、开始时间及结束时间
+# 3. 支持 running、success、partial、failed 四种状态
+# 4. 通过 JWT 认证限制未登录用户访问
+# 5. 不向前端暴露内部错误日志及任务配置信息
+# 6. 使用统一 API v0.1.2 响应格式
 #
-# 数据来源：pipeline_run、match_dispatch、achievement、demand
+# 数据来源：pipeline_run
 # 接口：
-#   GET  /api/v1/pipeline-runs/{run_id}
-#   POST /api/v1/pipeline-runs/{run_id}/retry
+#   GET /api/v1/pipeline-runs/{run_id}
 # ============================================================
 
 from datetime import datetime, timezone
@@ -112,10 +111,14 @@ def get_pipeline_run(
     if not isinstance(step_message, str) or not step_message.strip():
         step_message = None
 
-    # A successful run is always complete.
-    if data["status"] == "success":
+    # Historical runs without initialized progress metadata must retain nulls.
+    # Only initialized successful runs are normalized to the final step.
+    has_progress_metadata = any(
+        value is not None for value in (step, progress, step_message)
+    )
+    if data["status"] == "success" and has_progress_metadata:
         progress = 100
-        step = step or "completed"
+        step = "done"
         step_message = step_message or "Matching completed"
 
     data["step"] = step
