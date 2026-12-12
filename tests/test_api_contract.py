@@ -301,3 +301,40 @@ def test_password_response_excludes_credentials():
     assert "data" in fields
     assert "current_password" not in fields
     assert "new_password" not in fields
+
+
+# ---------- S-19: Explicit PUT success response contracts ----------
+
+
+@pytest.mark.parametrize(
+    "path,response_model,data_model,id_field",
+    [
+        (
+            "/api/v1/achievements/{achievement_id}",
+            "AchievementUpdateResponse", "AchievementUpdateData", "achievement_id",
+        ),
+        (
+            "/api/v1/demands/{demand_id}",
+            "DemandUpdateResponse", "DemandUpdateData", "demand_id",
+        ),
+    ],
+)
+def test_put_success_response_schema(path, response_model, data_model, id_field):
+    openapi = app.openapi()
+    operation = openapi["paths"][path]["put"]
+    schema = operation["responses"]["200"]["content"]["application/json"]["schema"]
+    assert schema["$ref"].endswith(f"/{response_model}")
+
+    wrapper = openapi["components"]["schemas"][response_model]
+    assert {"code", "message", "data"} <= set(wrapper["properties"])
+    assert wrapper["properties"]["data"]["$ref"].endswith(f"/{data_model}")
+
+    data = openapi["components"]["schemas"][data_model]
+    assert {id_field, "run_id"} <= set(data["properties"])
+    assert id_field in data["required"]
+    assert "run_id" not in data.get("required", [])
+    run_id_type = data["properties"]["run_id"]
+    # Pydantic v2 may encode nullable fields using anyOf.
+    assert {"string", "null"} <= {
+        part.get("type") for part in run_id_type.get("anyOf", [])
+    }

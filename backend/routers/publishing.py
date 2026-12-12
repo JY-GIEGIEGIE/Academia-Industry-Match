@@ -327,6 +327,30 @@ class DemandCreateResponse(BaseModel):
     data: DemandCreateData
 
 
+# ---------- S-19: Explicit PUT response schemas ----------
+
+class AchievementUpdateData(BaseModel):
+    achievement_id: str
+    run_id: str | None = None
+
+
+class AchievementUpdateResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: AchievementUpdateData
+
+
+class DemandUpdateData(BaseModel):
+    demand_id: str
+    run_id: str | None = None
+
+
+class DemandUpdateResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: DemandUpdateData
+
+
 class AchievementUpdateRequest(BaseModel):
     """Editable achievement fields aligned with the create request."""
     model_config = ConfigDict(extra="forbid")
@@ -1713,6 +1737,7 @@ def create_demand(
 
 @router.put(
     "/achievements/{achievement_id}",
+    response_model=AchievementUpdateResponse,
     responses={
         401: {"model": ErrorResponse},
         403: {"model": ErrorResponse},
@@ -1902,6 +1927,7 @@ def update_achievement(
 
 @router.put(
     "/demands/{demand_id}",
+    response_model=DemandUpdateResponse,
     responses={
         401: {"model": ErrorResponse},
         403: {"model": ErrorResponse},
