@@ -5,7 +5,7 @@
 # 1. 检查角色权限
 # 2. 拒绝非法字段
 # 3. 验证请求参数
-# 4. 验证编辑、所有权、事务、旧匹配失效及任务投递（Mock 单测）
+# 4. 验证编辑、所有权、事务、旧匹配失效及任务投递
 # ============================================================
 
 import pytest
@@ -475,3 +475,132 @@ def test_demand_edit_valid_trl_is_persisted(enterprise, db, edit_dispatch):
     assert params["required_trl"] == 6
     db.commit.assert_called_once()
     dispatcher.assert_called_once()
+
+
+# -------- S-19 P1: No-op and non-core edits must not requeue --------
+
+@pytest.mark.parametrize(
+    "kind,path,id_field,object_id,user,payload", CASES
+)
+def test_identical_core_edit_is_noop(
+    client, login_as, db, edit_dispatch,
+    kind, path, id_field, object_id, user, payload,
+):
+    login_as(user)
+    record = existing_record(kind, user["user_id"])
+    db.execute.return_value.mappings.return_value.first.return_value = record
+    same_value = (
+        {"title_original": record["title_original"]} if kind == "achievement"
+        else {"title": record["title"]}
+    )
+    dispatcher, _ = edit_dispatch
+
+    response = client.put(path, json=same_value)
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"] == {id_field: object_id, "run_id": None}
+    assert len(sql_calls(db)) == 1  # Only the SELECT ... FOR UPDATE
+    assert not find_sql(db, "UPDATE match_score")
+    assert not find_sql(db, "INSERT INTO match_dispatch")
+    db.commit.assert_not_called()
+    db.rollback.assert_called_once()  # Release the row lock
+    dispatcher.assert_not_called()
+
+
+def test_unchanged_achievement_primary_tag_is_noop(
+    researcher, db, edit_dispatch
+):
+    from tests.conftest import RESEARCHER
+    record = existing_record("achievement", RESEARCHER["user_id"])
+
+    def execute(query, params=None):
+        result = MagicMock()
+        if "SELECT code FROM achievement_tag" in str(query):
+            result.scalar_one_or_none.return_value = "electrolyte"
+        else:
+            result.mappings.return_value.first.return_value = record
+        return result
+
+    db.execute.side_effect = execute
+    dispatcher, _ = edit_dispatch
+    response = researcher.put(
+        "/api/v1/achievements/ach_test",
+        json={"primary_tech_field": "electrolyte"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["run_id"] is None
+    assert len(sql_calls(db)) == 2  # Record lock + current primary tag
+    assert not find_sql(db, "DELETE FROM achievement_tag")
+    assert not find_sql(db, "UPDATE match_score")
+    db.commit.assert_not_called()
+    dispatcher.assert_not_called()
+
+
+def test_non_core_demand_edit_saves_without_dispatch(
+    enterprise, db, edit_dispatch
+):
+    from tests.conftest import ENTERPRISE
+    record = existing_record("demand", ENTERPRISE["user_id"])
+    record["budget_range"] = "100k-200k"
+    record["timeline"] = "Q2"
+    db.execute.return_value.mappings.return_value.first.return_value = record
+    dispatcher, _ = edit_dispatch
+
+    response = enterprise.put(
+        "/api/v1/demands/dem_test",
+        json={"budget_range": "200k-300k"},
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["run_id"] is None
+    updated = find_sql(db, "UPDATE demand SET budget_range")
+    assert len(updated) == 1
+    assert updated[0][1]["budget_range"] == "200k-300k"
+    assert not find_sql(db, "UPDATE match_score")
+    assert not find_sql(db, "INSERT INTO match_dispatch")
+    db.commit.assert_called_once()
+    dispatcher.assert_not_called()
+
+
+def test_non_core_same_value_is_noop(enterprise, db, edit_dispatch):
+    from tests.conftest import ENTERPRISE
+    record = existing_record("demand", ENTERPRISE["user_id"])
+    record["budget_range"] = "100k-200k"
+    db.execute.return_value.mappings.return_value.first.return_value = record
+    dispatcher, _ = edit_dispatch
+
+    response = enterprise.put(
+        "/api/v1/demands/dem_test",
+        json={"budget_range": "100k-200k"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["data"]["run_id"] is None
+    assert len(sql_calls(db)) == 1
+    db.commit.assert_not_called()
+    dispatcher.assert_not_called()
+
+
+def test_mixed_core_and_non_core_demand_edit_dispatches(
+    enterprise, db, edit_dispatch
+):
+    from tests.conftest import ENTERPRISE
+    record = existing_record("demand", ENTERPRISE["user_id"])
+    record["budget_range"] = "100k-200k"
+    db.execute.return_value.mappings.return_value.first.return_value = record
+    dispatcher, _ = edit_dispatch
+
+    response = enterprise.put(
+        "/api/v1/demands/dem_test",
+        json={"title": "Updated enterprise demand",
+              "budget_range": "200k-300k"},
+    )
+
+    assert response.status_code == 200, response.text
+    run_id = response.json()["data"]["run_id"]
+    assert run_id.startswith("run_")
+    assert find_sql(db, "UPDATE demand SET budget_range")
+    assert len(find_sql(db, "UPDATE match_score")) == 1
+    assert len(find_sql(db, "INSERT INTO match_dispatch")) == 1
+    db.commit.assert_called_once()
+    dispatcher.assert_called_once_with(db, run_id)

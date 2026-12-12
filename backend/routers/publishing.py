@@ -1,26 +1,20 @@
 # ============================================================
-# 科研成果与企业需求发布、新建、导入和编辑 API（v0.3.0 / S-19）
+# 科研成果与企业需求发布 API
 #
 # 功能说明：
-# 1. 兼容已有成果与需求的存量绑定发布接口
-# 2. 支持研究人员自由新建科研成果、企业用户自由新建技术需求
-# 3. 提供 DOI/OpenAlex 与 PDF/LLM 元数据导入；导入仅返回草案，不写库
-# 4. 支持原发布者 PUT 编辑允许修改的业务字段，校验记录归属
-# 5. 编辑时将已有匹配标记为 is_stale=true，并插入待投递任务
-# 6. 数据库事务提交后投递 Celery 任务，返回 run_id
-# 7. JWT 认证及角色权限控制；重新计算是否采用最新内容取决于匹配 Worker
+# 1. 支持发布数据库中已存在的科研成果和企业技术需求
+# 2. 通过 JWT 认证和角色权限校验限制发布操作
+# 3. 科研人员发布成果，企业用户发布技术需求
+# 4. 保存发布者 ID、发布时间及对应业务状态
+# 5. 防止重复发布，并区分记录不存在与发布冲突
+# 6. 发布成功后通过 Celery 异步触发 S-10 匹配任务
+# 7. 返回 run_id，供前端查询匹配任务状态
 #
-# 数据来源：achievement、demand、achievement_tag、demand_tag、match_score、match_dispatch
+# 数据来源：achievement、demand
 # 异步任务：run_match_for_achievement、run_match_for_demand
 # 接口：
 #   POST /api/v1/achievements
 #   POST /api/v1/demands
-#   POST /api/v1/achievements/create
-#   POST /api/v1/demands/create
-#   POST /api/v1/achievements/import/doi
-#   POST /api/v1/achievements/import/pdf
-#   PUT  /api/v1/achievements/{achievement_id}
-#   PUT  /api/v1/demands/{demand_id}
 # ============================================================
 
 from typing import Any, Literal
@@ -349,6 +343,44 @@ class DemandUpdateRequest(BaseModel):
     expected_solution: str | None = Field(default=None, min_length=1)
     required_trl: int | None = Field(default=None, ge=1, le=9)
     primary_tech_field: str | None = None
+    budget_range: str | None = None
+    timeline: str | None = None
+
+
+# Only these fields affect matching with the current PUT schema.
+ACHIEVEMENT_CORE_FIELDS = {
+    "title_original", "abstract_original", "primary_tech_field",
+}
+DEMAND_CORE_FIELDS = {
+    "title", "pain_point", "expected_solution", "required_trl",
+    "primary_tech_field",
+}
+
+
+def changed_edit_fields(db: Session, kind: str, object_id: str,
+                        record: dict, changes: dict) -> dict:
+    """Compare submitted values with persisted values, including the primary tag."""
+    changed = {}
+    for key, value in changes.items():
+        if key == "primary_tech_field":
+            tag_table, id_column = (
+                ("achievement_tag", "achievement_id") if kind == "achievement"
+                else ("demand_tag", "demand_id")
+            )
+            old_value = db.execute(
+                text(f"""
+                    SELECT code FROM {tag_table}
+                    WHERE {id_column} = :object_id
+                      AND dimension = 'tech_field'
+                      AND is_primary = true
+                """),
+                {"object_id": object_id},
+            ).scalar_one_or_none()
+        else:
+            old_value = record.get(key)
+        if old_value != value:
+            changed[key] = value
+    return changed
 
 
 def validate_tech_field(code: str) -> None:
@@ -631,7 +663,7 @@ def publish_demand(
     }
 
 
-# ---------- S-19: DOI/OpenAlex metadata import (no database writes) ----------
+# ---------- S-19: DOI import endpoint ----------
 
 
 OPENALEX_URL = "https://api.openalex.org/works/"
@@ -782,7 +814,7 @@ def import_achievement_doi(
     }
 
 
-# ---------- S-19: PDF text extraction and LLM metadata import ----------
+# ---------- S-19: PDF import endpoint ----------
 
 MAX_PDF_SIZE = 10 * 1024 * 1024
 
@@ -1557,6 +1589,17 @@ def update_achievement(
                 detail="You do not own this achievement",
             )
 
+        # A no-op edit must not invalidate matches or create a Celery job.
+        changed = changed_edit_fields(
+            db, "achievement", achievement_id, record, changes
+        )
+        if not changed:
+            db.rollback()  # Release the SELECT ... FOR UPDATE lock.
+            return {"code": 0, "message": "success", "data": {
+                "achievement_id": achievement_id, "run_id": None,
+            }}
+        core_changed = bool(ACHIEVEMENT_CORE_FIELDS & changed.keys())
+
         # 2. Merge updated and existing values
         title = changes.get(
             "title_original", record["title_original"]
@@ -1594,7 +1637,7 @@ def update_achievement(
         )
 
         # 4. Update primary technology field if requested
-        if "primary_tech_field" in changes:
+        if "primary_tech_field" in changed:
             update_primary_tag(
                 db,
                 "achievement_tag",
@@ -1603,12 +1646,11 @@ def update_achievement(
                 changes["primary_tech_field"],
             )
 
-        # 5. Invalidate previous matches and queue new matching
-        run_id = invalidate_and_enqueue(
-            db,
-            "achievement",
-            achievement_id,
-            user["user_id"],
+        # 5. Requeue only for actual changes to core matching fields.
+        run_id = (
+            invalidate_and_enqueue(
+                db, "achievement", achievement_id, user["user_id"]
+            ) if core_changed else None
         )
 
         # 6. Commit all changes atomically
@@ -1625,8 +1667,9 @@ def update_achievement(
         db.rollback()
         raise
 
-    # 7. Submit only after commit
-    submit_matching_job(db, run_id)
+    # 7. Submit only after commit, and only when matching inputs changed.
+    if run_id is not None:
+        submit_matching_job(db, run_id)
 
     return {
         "code": 0,
@@ -1681,7 +1724,9 @@ def update_demand(
                        title,
                        pain_point,
                        expected_solution,
-                       required_trl
+                       required_trl,
+                       budget_range,
+                       timeline
                 FROM demand
                 WHERE demand_id = :demand_id
                 FOR UPDATE
@@ -1700,6 +1745,16 @@ def update_demand(
                 status_code=403,
                 detail="You do not own this demand",
             )
+
+        changed = changed_edit_fields(
+            db, "demand", demand_id, record, changes
+        )
+        if not changed:
+            db.rollback()  # Release the SELECT ... FOR UPDATE lock.
+            return {"code": 0, "message": "success", "data": {
+                "demand_id": demand_id, "run_id": None,
+            }}
+        core_changed = bool(DEMAND_CORE_FIELDS & changed.keys())
 
         # 2. Merge updated and existing values
         title = changes.get("title", record["title"])
@@ -1722,9 +1777,10 @@ def update_demand(
             content.encode("utf-8")
         ).hexdigest()
 
-        # 3. Update demand
-        db.execute(
-            text("""
+        # 3. Update the core columns only when core content changed.
+        if core_changed:
+            db.execute(
+                text("""
                 UPDATE demand
                 SET title = :title,
                     pain_point = :pain_point,
@@ -1744,8 +1800,19 @@ def update_demand(
             },
         )
 
+        # Persist allowed non-core fields, without invalidating matches.
+        non_core = {k: v for k, v in changed.items()
+                    if k in {"budget_range", "timeline"}}
+        if non_core:
+            assignments = ", ".join(f"{key} = :{key}" for key in non_core)
+            db.execute(
+                text(f"UPDATE demand SET {assignments}, updated_at = now() "
+                     "WHERE demand_id = :demand_id"),
+                {"demand_id": demand_id, **non_core},
+            )
+
         # 4. Update primary technology field if requested
-        if "primary_tech_field" in changes:
+        if "primary_tech_field" in changed:
             update_primary_tag(
                 db,
                 "demand_tag",
@@ -1768,12 +1835,11 @@ def update_demand(
                 },
             )
 
-        # 5. Invalidate old matches and register new dispatch
-        run_id = invalidate_and_enqueue(
-            db,
-            "demand",
-            demand_id,
-            user["user_id"],
+        # 5. Only changed core matching fields require recomputation.
+        run_id = (
+            invalidate_and_enqueue(
+                db, "demand", demand_id, user["user_id"]
+            ) if core_changed else None
         )
 
         # 6. Commit the transaction
@@ -1790,8 +1856,9 @@ def update_demand(
         db.rollback()
         raise
 
-    # 7. Trigger matching after commit
-    submit_matching_job(db, run_id)
+    # 7. Trigger matching after commit only for core changes.
+    if run_id is not None:
+        submit_matching_job(db, run_id)
 
     return {
         "code": 0,
