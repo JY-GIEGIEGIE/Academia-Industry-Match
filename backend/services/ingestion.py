@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sys
@@ -37,6 +38,8 @@ for _p in (str(_ROOT), str(_DATA_SCRIPT_DIR)):
 from config import TECH_FIELDS  # noqa: E402
 from scripts.common.llm_client import DashScopeClient  # noqa: E402
 
+logger = logging.getLogger(__name__)
+
 OPENALEX_WORKS = "https://api.openalex.org/works"
 OPENALEX_SELECT = "id,doi,title,publication_year,type,language,abstract_inverted_index"
 MAX_PDF_CHARS = 8000
@@ -48,6 +51,7 @@ _OPENALEX_TYPE_MAP = {
     "review": "review",
     "preprint": "preprint",
     "posted-content": "preprint",
+    "patent": "patent",
 }
 
 PDF_SYSTEM_PROMPT = """你是科研成果预填助手。根据论文前几页文本，抽取标题、摘要、建议技术领域、建议 TRL 与关键指标。
@@ -82,7 +86,8 @@ def _normalize_doi(raw: str) -> str:
     doi = re.sub(r"^https?://(dx\.)?doi\.org/", "", doi, flags=re.IGNORECASE)
     doi = re.sub(r"^doi:\s*", "", doi, flags=re.IGNORECASE)
     doi = doi.strip()
-    if not doi or "/" not in doi or any(ch.isspace() for ch in doi):
+    # 与 publishing.py 一致：严格 DOI 格式。
+    if not re.fullmatch(r"10\.\d{4,9}/\S+", doi):
         raise HTTPException(status_code=422, detail="DOI 格式不合法")
     return doi
 
@@ -107,9 +112,7 @@ def _map_language(raw) -> str:
     lang = (raw or "").lower()
     if lang in ("en", "zh", "mixed"):
         return lang
-    if not lang:
-        return "en"
-    return "unknown"
+    return "unknown"  # 缺省及未识别统一 unknown，不臆断 en
 
 
 def fetch_openalex_by_doi(doi: str) -> dict:
@@ -132,9 +135,18 @@ def fetch_openalex_by_doi(doi: str) -> dict:
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
             raise HTTPException(status_code=404, detail=f"OpenAlex 未收录该 DOI：{normalized}")
-        raise HTTPException(status_code=502, detail=f"OpenAlex 上游返回 HTTP {exc.code}")
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise HTTPException(status_code=502, detail=f"OpenAlex 上游请求失败：{exc}")
+        logger.exception("OpenAlex DOI 查询失败：%s", normalized)
+        raise HTTPException(status_code=502, detail="OpenAlex 上游服务异常，请稍后重试")
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError):
+        logger.exception("OpenAlex DOI 查询失败：%s", normalized)
+        raise HTTPException(status_code=502, detail="OpenAlex 上游服务异常，请稍后重试")
+
+    abstract = _reconstruct_abstract(work.get("abstract_inverted_index"))
+    if not abstract:
+        raise HTTPException(
+            status_code=422,
+            detail="OpenAlex 未提供摘要，无法导入；建议改用 PDF 导入或手动录入",
+        )
 
     return {
         "source": "openalex",
@@ -142,7 +154,7 @@ def fetch_openalex_by_doi(doi: str) -> dict:
         "doi": normalized,
         "source_url": doi_url,
         "title_original": work.get("title") or "",
-        "abstract_original": _reconstruct_abstract(work.get("abstract_inverted_index")),
+        "abstract_original": abstract,
         "publication_year": work.get("publication_year"),
         "type": _map_type(work.get("type")),
         "language": _map_language(work.get("language")),
@@ -156,10 +168,19 @@ def _extract_pdf_text(pdf_bytes: bytes, max_pages: int = 3) -> str:
         raise HTTPException(status_code=502, detail="PDF 解析依赖 pymupdf 未安装") from exc
     try:
         doc = fitz.open(stream=pdf_bytes, filetype="pdf")
-    except Exception as exc:  # noqa: BLE001 —— 损坏/加密 PDF 不给前端暴露堆栈
+    except Exception as exc:  # noqa: BLE001 —— 损坏 PDF 不给前端暴露堆栈
         raise HTTPException(status_code=422, detail="PDF 无法打开，可能损坏或加密") from exc
     try:
+        if doc.needs_pass:
+            raise HTTPException(
+                status_code=422,
+                detail="PDF 已加密，无法提取文本；建议改用 DOI 导入或手动录入",
+            )
         return "".join(page.get_text() for page in doc[:max_pages])
+    except HTTPException:
+        raise
+    except Exception as exc:  # noqa: BLE001 —— 加密/损坏在读取阶段抛错，统一 422
+        raise HTTPException(status_code=422, detail="PDF 无法提取文本，可能已加密或损坏") from exc
     finally:
         doc.close()
 
@@ -173,8 +194,12 @@ def _llm_pdf_draft(text: str) -> dict:
     try:
         client = DashScopeClient()
         result = client.chat_json(messages, max_tokens=2048, temperature=0.0)
-    except Exception as exc:  # noqa: BLE001 —— LLM 超时/异常统一归为上游失败
-        raise HTTPException(status_code=502, detail=f"LLM 预填解析失败：{exc}")
+    except Exception:  # noqa: BLE001 —— LLM 超时/异常统一归为上游失败
+        logger.exception("LLM 预填解析失败")
+        raise HTTPException(status_code=502, detail="LLM 预填解析失败，请稍后重试")
+
+    if not isinstance(result, dict):
+        raise HTTPException(status_code=502, detail="LLM 预填解析失败，请稍后重试")
 
     title = str(result.get("title") or "").strip()
     abstract = str(result.get("abstract") or "").strip()

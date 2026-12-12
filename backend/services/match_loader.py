@@ -10,6 +10,12 @@ demands JSONL；新发布的对象不在这些文件里，导致「发布后匹�
 因此用 `vector::text` 读回字符串再解析为 `list[float]`。同一 `(object_type, object_id,
 text_type, model)` 在文本变更后可能有多行（不同 text_hash），`DISTINCT ON (object_id)`
 按 `created_at DESC` 取最新一条。
+
+可见性过滤（契约 §3.4，TODO）：需求侧已按 `status='active'` 过滤。成果侧暂不做
+`clean_status='published'` / `review_status IN ('approved','pending')` 过滤——v0.1.2
+存量成果的 clean_status 仍是 pipeline 态（cleaned/labeled/embedded），且存在 needs_review
+存量，直接加该过滤会误排除存量并破坏「编辑重算 / 演示」。待 §3.7 管理员审核上线后，
+按当时成果的 clean_status / review_status 口径补上。
 """
 
 from __future__ import annotations
@@ -23,7 +29,7 @@ for _p in (str(_ROOT), str(_ROOT / "scripts" / "data")):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-EMBEDDING_MODEL = "qwen3.7-text-embedding-flash"
+EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "qwen3.7-text-embedding-flash")
 EMBEDDING_DIM = 1024
 ACH_TEXT_TYPE = "capability_profile"
 DEMAND_TEXT_TYPE = "need_profile"
@@ -41,7 +47,7 @@ def connect():
     """建立一条 psycopg3 连接（调用方负责 close）。"""
     import psycopg  # 延迟导入，避免 worker 启动时强依赖
 
-    return psycopg.connect(_dsn(), connect_timeout=10)
+    return psycopg.connect(_dsn(), connect_timeout=5)
 
 
 def _parse_vector(text: str) -> list[float]:
@@ -108,7 +114,7 @@ def load_vectors(
 
 
 def load_demands(conn) -> list[dict]:
-    """需求列表；JSONB 字段由 psycopg 自动解码为 Python list/dict。"""
+    """需求列表（仅 active）；JSONB 字段由 psycopg 自动解码为 Python list/dict。"""
     demands: list[dict] = []
     with conn.cursor() as cur:
         cur.execute(
@@ -117,6 +123,7 @@ def load_demands(conn) -> list[dict]:
                    technical_metrics, cooperation_modes, required_trl,
                    tech_fields, application_scenarios
             FROM demand
+            WHERE status = 'active'
             """
         )
         columns = [d[0] for d in cur.description]

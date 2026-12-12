@@ -1,19 +1,18 @@
 #!/usr/bin/env python3
-"""回归验证：DB 模式 vs JSONL 模式的 B2 分数误差 < 1e-4。
+"""回归验证：DB 模式 vs JSONL 模式的 B2 匹配一致性。
 
 验证 `backend/services/match_loader.py`（从 PostgreSQL/pgvector 加载）与
-`b2_matcher` 的文件加载是否产出相同的 B2 分数。两侧都用同一个纯函数
+`b2_matcher` 的文件加载是否产出相同的 B2 结果。两侧都用同一个纯函数
 `b2_matcher.match_demand` / `b2_matcher.cosine`，唯一差异是加载的向量：
   - JSONL 侧：`data/processed/*.jsonl` 里的 float64 向量
   - DB 侧：pgvector `vector(1024)`（float4 存储）
 
-因此误差来源只应是 float32 存储精度（~1e-6 级余弦、~1e-4 级 0—100 分数），
-用 < 1e-4 作为「读错对象/维度/归一化」等真 bug 的门槛。
-
-覆盖样本：s08 存量演示对（主 + 备选）+ `data/eval/pair_labels_v0.1.2.jsonl` 的 50 对。
+两项检查：
+  1. 逐对原始余弦（s08 演示对 + 50 评估样本），误差 < 1e-4；
+  2. 每条需求的 top-10 列表（match_id 与分数）逐项一致。
 
 用法（需 DATABASE_URL 指向已导入 v0.1.2 的开发库，且 data/processed/ 有原 JSONL）：
-    python verify_db_vs_jsonl.py
+    python scripts/verify/verify_db_vs_jsonl.py
 退出码：0 = PASS；1 = FAIL。
 """
 
@@ -23,8 +22,8 @@ import json
 import sys
 from pathlib import Path
 
-# 本文件位于 tests/ 下，仓库根是 parents[1]，不是 parent。
-_ROOT = Path(__file__).resolve().parents[1]
+# 本文件位于 scripts/verify/ 下，仓库根是 parents[2]。
+_ROOT = Path(__file__).resolve().parents[2]
 _DATA_SCRIPT_DIR = _ROOT / "scripts" / "data"
 for _p in (str(_ROOT), str(_DATA_SCRIPT_DIR)):
     if _p not in sys.path:
@@ -103,14 +102,53 @@ def _raw_b2_score(inputs: dict, demand_id: str, achievement_id: str) -> tuple[fl
     return b2_matcher.cosine(dvec, avec) * 100.0, None
 
 
+def _top10(inputs: dict, demand_id: str) -> tuple[list[tuple[str, float]] | None, str | None]:
+    """一条需求在给定输入下按分数降序 + match_id 升序的 top-10。"""
+    demand = next((d for d in inputs["demands"] if d.get("demand_id") == demand_id), None)
+    if demand is None:
+        return None, "demand_missing"
+    dvec = inputs["demand_vectors"].get(demand_id)
+    if dvec is None:
+        return None, "demand_vector_missing"
+    matches = b2_matcher.match_demand(
+        demand, list(inputs["ach_primary"]), inputs["ach_primary"],
+        inputs["ach_vectors"], inputs["ach_trl"], dvec, dataset_version=VERSION,
+    )
+    # 确定性排序：分数降序、match_id 升序（match_demand 只按分数降序，无并列 tie-break）。
+    matches = sorted(matches, key=lambda m: (-m["total_score"], m["match_id"]))
+    return [(m["match_id"], m["total_score"]) for m in matches[:10]], None
+
+
+def _compare_top10(jsonl: dict, db: dict) -> list[str]:
+    """逐条需求比较 top-10 列表与分数是否逐项一致。"""
+    demand_ids = sorted({d["demand_id"] for d in jsonl["demands"] if d.get("demand_id")})
+    mismatches: list[str] = []
+    for demand_id in demand_ids:
+        j_top, j_status = _top10(jsonl, demand_id)
+        d_top, d_status = _top10(db, demand_id)
+        if j_status or d_status:
+            if j_status != d_status:
+                mismatches.append(f"{demand_id}: 状态不一致 jsonl={j_status} db={d_status}")
+            continue
+        if len(j_top) != len(d_top):
+            mismatches.append(f"{demand_id}: 长度不一致 jsonl={len(j_top)} db={len(d_top)}")
+            continue
+        for jm, dm in zip(j_top, d_top):
+            if jm[0] != dm[0] or abs(jm[1] - dm[1]) >= TOLERANCE:
+                mismatches.append(f"{demand_id}: {jm} != {dm}")
+                break
+    return mismatches
+
+
 def main() -> int:
     jsonl = _load_jsonl_inputs()
     db = match_loader.load_matching_inputs()
 
-    pairs = list(dict.fromkeys(DEMO_PAIRS + _eval_pairs()))
-
-    max_err = 0.0
     failures = 0
+
+    # 1. 逐对原始余弦比对（演示对 + 50 评估样本）
+    pairs = list(dict.fromkeys(DEMO_PAIRS + _eval_pairs()))
+    max_err = 0.0
     compared = 0
     for demand_id, achievement_id in pairs:
         j_score, j_status = _raw_b2_score(jsonl, demand_id, achievement_id)
@@ -133,12 +171,22 @@ def main() -> int:
                 f"jsonl={j_score:.8f} db={d_score:.8f} err={err:.2e}"
             )
 
-    print(f"覆盖 pair={len(pairs)}  可比对={compared}  max_err={max_err:.2e}  failures={failures}")
+    print(f"逐对余弦：pair={len(pairs)}  可比对={compared}  max_err={max_err:.2e}")
+
+    # 2. top-10 列表与分数逐项一致
+    top10_mismatches = _compare_top10(jsonl, db)
+    if top10_mismatches:
+        failures += 1
+        print(f"[top-10 不一致] {len(top10_mismatches)} 条需求，示例：")
+        for msg in top10_mismatches[:10]:
+            print(f"  {msg}")
+    else:
+        print("top-10 列表与分数逐项一致：OK")
 
     if failures:
-        print("FAIL：存在状态不一致或 B2 分数误差 >= 1e-4")
+        print("FAIL：存在状态不一致 / B2 分数误差 >= 1e-4 / top-10 不一致")
         return 1
-    print(f"PASS：DB 与 JSONL 的 B2 分数最大误差 {max_err:.2e} < {TOLERANCE}")
+    print(f"PASS：DB 与 JSONL 匹配一致（逐对余弦 max_err={max_err:.2e} < {TOLERANCE}，top-10 一致）")
     return 0
 
 

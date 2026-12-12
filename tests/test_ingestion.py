@@ -1,5 +1,4 @@
 import json
-import sys
 
 import pytest
 from fastapi import HTTPException
@@ -13,6 +12,7 @@ def _fake_fitz(text: str) -> MagicMock:
     mock_page = MagicMock()
     mock_page.get_text.return_value = text
     mock_doc = MagicMock()
+    mock_doc.needs_pass = False  # 非加密 PDF，避免 _extract_pdf_text 提前抛「已加密」
     # doc[:3] 走 __getitem__(slice)，返回一页列表，供 `for page in doc[:3]` 迭代
     mock_doc.__getitem__.return_value = [mock_page]
     fake_fitz = MagicMock()

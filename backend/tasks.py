@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Celery 匹配任务（S-10）：B2 匹配 + P1 精排，幂等写 match_score，状态写 pipeline_run。
 
-幂等：任务一开始连本地测试库（DATABASE_URL）查 match_score，match_id 已存在则跳过插入；
-      插入再叠加 ON CONFLICT (match_id) DO NOTHING 兜底，防止重复执行写脏数据。
-状态：pipeline_run.status 启动写 running，结束写 success（P1 全部成功）或 partial（P1 失败回退 B2）。
+幂等：任务一开始连本地测试库（DATABASE_URL）查 match_score，非失效的 match_id 跳过插入；
+      插入用 ON CONFLICT (match_id) DO UPDATE 覆盖分数/明细并清 is_stale（契约 §2.2.3）。
+状态：pipeline_run.status 启动写 running，结束写 success（P1 全部成功）或 partial（P1 失败回退 B2）；
+      进度字段 step/progress/step_message 写入 config（契约 §3.3）。
 
 依赖迁移 0003（match_score.risk/evidence 可空）；B2 阶段 risk/evidence 为 NULL，
 model/prompt_version 写 b2 / b2-rule-v1，P1 成功后覆盖为真实精排模型与 Prompt 版本。
@@ -36,6 +37,23 @@ DATASET_VERSION = "v0.1.2"
 P1_TOP_K = int(os.getenv("P1_TOP_K", "10"))
 logger = logging.getLogger(__name__)
 
+# 契约 §3.3：在线匹配进度映射（queued→extracting→embedding→matching_b2→reranking→matching_p1→done）。
+STEP_PROGRESS = {
+    "queued": 5,
+    "extracting": 25,
+    "embedding": 45,
+    "matching_b2": 65,
+    "reranking": 80,
+    "matching_p1": 92,
+    "done": 100,
+}
+STEP_MESSAGE = {
+    "matching_b2": "正在做标签硬过滤与向量余弦匹配...",
+    "reranking": "正在做 S-16 精排...",
+    "matching_p1": "正在做 LLM 精排与风险/证据生成...",
+    "done": "匹配完成",
+}
+
 
 class MatchObjectNotFound(LookupError):
     """发布对象不在 v0.1.2 匹配输入中；不能静默 success 0。"""
@@ -43,6 +61,19 @@ class MatchObjectNotFound(LookupError):
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def _step_config(object_type: str, object_id: str, version: str, reranker: str, step: str) -> dict:
+    """组装 pipeline_run.config：进度字段对齐契约 §3.3。"""
+    return {
+        "object_type": object_type,
+        "object_id": object_id,
+        "version": version,
+        "reranker": reranker,
+        "step": step,
+        "progress": STEP_PROGRESS[step],
+        "step_message": STEP_MESSAGE.get(step, ""),
+    }
 
 
 def _dsn() -> str:
@@ -105,7 +136,11 @@ def _existing_match_ids(conn, match_ids: list[str]) -> set[str]:
     if not match_ids:
         return set()
     with conn.cursor() as cur:
-        cur.execute("SELECT match_id FROM match_score WHERE match_id = ANY(%s)", (match_ids,))
+        # 只把「未失效」行视为已存在；is_stale=true 需要重算并清 stale（契约 §2.2.3）。
+        cur.execute(
+            "SELECT match_id FROM match_score WHERE match_id = ANY(%s) AND is_stale = false",
+            (match_ids,),
+        )
         return {row[0] for row in cur.fetchall()}
 
 
@@ -121,7 +156,21 @@ def _insert_match(conn, m: dict) -> None:
                  reranker_score, reranker_model, reranker_version)
             VALUES
                 (%s, %s, %s, %s, %s, %s, %s, %s, %s::jsonb, %s::jsonb, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-            ON CONFLICT (match_id) DO NOTHING
+            ON CONFLICT (match_id) DO UPDATE SET
+                total_score = EXCLUDED.total_score,
+                tag_score = EXCLUDED.tag_score,
+                semantic_score = EXCLUDED.semantic_score,
+                llm_score = EXCLUDED.llm_score,
+                reason = EXCLUDED.reason,
+                risk = EXCLUDED.risk,
+                evidence = EXCLUDED.evidence,
+                model = EXCLUDED.model,
+                prompt_version = EXCLUDED.prompt_version,
+                reranker_score = EXCLUDED.reranker_score,
+                reranker_model = EXCLUDED.reranker_model,
+                reranker_version = EXCLUDED.reranker_version,
+                is_stale = false,
+                created_at = EXCLUDED.created_at
             """,
             (
                 m["match_id"], m["achievement_id"], m["demand_id"], m["total_score"],
@@ -221,7 +270,7 @@ def _p1_rerank(inputs: dict, matches: list[dict], top_k: int = P1_TOP_K) -> bool
 
 def _run_match(object_type: str, object_id: str, run_id: str | None, version: str) -> dict:
     run_id = run_id or f"match-{object_type}-{object_id}-{_now():%Y%m%d%H%M%S}"
-    _set_status(run_id, "running", config={"object_type": object_type, "object_id": object_id, "version": version})
+    _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "matching_b2"))
     try:
         # 从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
         inputs = match_loader.load_matching_inputs()
@@ -234,6 +283,7 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
         # 可选的 S-16 hybrid reranker：只对本次新增候选重排，失败回退 B2。
         reranker_status = "disabled"
         if reranker_enabled():
+            _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "pending", "reranking"))
             new_matches, reranker_status = rerank_matches(new_matches, version)
             logger.info(
                 "S-16 reranker status for run_id=%s: %s",
@@ -242,8 +292,8 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
             )
 
         # 先查已有 match_id，再只对新增候选做 P1，避免重复 LLM 调用。
-        safe_new_matches = [m for m in new_matches if isinstance(m, dict)]
-        p1_failed = _p1_rerank(inputs, safe_new_matches)
+        _set_status(run_id, "running", config=_step_config(object_type, object_id, version, reranker_status, "matching_p1"))
+        p1_failed = _p1_rerank(inputs, new_matches)
 
         inserted = 0
         with _connect() as conn:
@@ -258,12 +308,7 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
             input_count=len(matches),
             output_count=inserted,
             finished_at=_now(),
-            config={
-                "object_type": object_type,
-                "object_id": object_id,
-                "version": version,
-                "reranker": reranker_status,
-            },
+            config=_step_config(object_type, object_id, version, reranker_status, "done"),
         )
         return {
             "run_id": run_id,
