@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { api, ApiError } from '../api'
+import PublicationEditor from '../components/PublicationEditor.vue'
+import { apiMode, api, ApiError } from '../api'
 import type { PublicationStatus } from '../api'
 import { auth } from '../auth'
 import {
@@ -79,7 +80,51 @@ const publishError = ref('')
 const previewPanel = ref<HTMLElement>()
 const trackersPanel = ref<HTMLElement>()
 const runs = ref<{ id: string; objectId: string; title: string; view: Perspective }[]>([])
-const selectedRun = computed(() => runs.value.some((run) => run.objectId === selectedId.value))
+const tab = ref(apiMode === 'http' ? 'new' : 'pool')
+const editRecord = ref<Achievement | Demand>()
+const editorBusy = ref(false)
+const savedNotice = ref('')
+function edit(record: Achievement | Demand) {
+  if (publicationState(record) !== 'mine' || editorBusy.value) return
+  editRecord.value = record
+  tab.value = 'edit'
+  window.scrollTo({ top: 0 })
+}
+async function saved(id: string, title: string, run: string | null) {
+  if (!active) return
+  refreshCatalog(view.value)
+  savedNotice.value = run ? '已保存，正在匹配。' : '修改已保存，无需重新匹配。'
+  if (run) runs.value.unshift({ id: run, objectId: id, title, view: view.value })
+  editRecord.value = undefined
+  tab.value = 'mine'
+  field.value = keyword.value = search.value = ''
+  page.value = 1
+  publicationFilter.value = 'mine'
+  selectedId.value = id
+  detail.value = undefined
+  publishError.value = ''
+  void fetchDetail(id)
+  await nextTick()
+  if (run) trackersPanel.value?.scrollIntoView({ block: 'nearest' })
+  else window.scrollTo({ top: 0 })
+}
+watch(tab, (value) => {
+  if (value !== 'edit') editRecord.value = undefined
+  if (value === 'mine' || value === 'pool') {
+    publicationFilter.value = value === 'mine' ? 'mine' : 'unpublished'
+    if (
+      value === 'mine' &&
+      selectedId.value &&
+      (!detail.value || publicationState(detail.value) !== 'mine') &&
+      !savedNotice.value
+    ) {
+      detail.value = undefined
+      selectedId.value = ''
+      detailRevision++
+      detailBusy.value = false
+    }
+  }
+})
 const achievement = computed(() =>
   detail.value && 'achievement_id' in detail.value ? detail.value : undefined,
 )
@@ -132,7 +177,7 @@ async function fetchList() {
     page_size: pageSize,
     publication_status: publicationFilter.value,
     tech_field: field.value || undefined,
-    keyword: research.value ? keyword.value || undefined : undefined,
+    keyword: keyword.value || undefined,
   }
   listBusy.value = true
   listError.value = ''
@@ -256,7 +301,13 @@ watch(
   },
   { flush: 'sync' },
 )
-watch([allowed, view, publicationFilter, field, keyword, page], fetchList, { immediate: true })
+watch(
+  [allowed, view, publicationFilter, field, keyword, page, tab],
+  () => {
+    if (tab.value === 'pool' || tab.value === 'mine') void fetchList()
+  },
+  { immediate: true },
+)
 watch(
   allowed,
   (canPublish) => {
@@ -269,6 +320,10 @@ onScopeDispose(() => {
   listRevision++
   detailRevision++
 })
+function cancelEdit() {
+  editRecord.value = undefined
+  tab.value = 'mine'
+}
 </script>
 
 <template>
@@ -285,13 +340,55 @@ onScopeDispose(() => {
   <div v-else class="publish-page">
     <header class="publish-heading">
       <h1>{{ heading }}</h1>
-      <p>从数据池选择已有记录并确认发布，提交后将自动触发匹配计算。</p>
+      <p>
+        {{
+          tab === 'pool'
+            ? '从数据池选择已有记录并确认发布。'
+            : tab === 'mine'
+              ? '选择已发布的记录，查看推荐或编辑资料。'
+              : '提交后将自动匹配，进度可在本页查看。'
+        }}
+      </p>
     </header>
 
-    <div class="publish-layout">
+    <el-tabs v-if="apiMode === 'http'" v-model="tab" @tab-change="savedNotice = ''">
+      <el-tab-pane :disabled="editorBusy" label="新建" name="new" />
+      <el-tab-pane :disabled="editorBusy" label="我的发布" name="mine" />
+      <el-tab-pane :disabled="editorBusy" label="从数据池发布" name="pool" />
+      <el-tab-pane v-if="editRecord" :disabled="editorBusy" label="编辑" name="edit" />
+    </el-tabs>
+    <p v-if="savedNotice" role="status">{{ savedNotice }}</p>
+    <div v-if="runs.length" ref="trackersPanel" class="run-list">
+      <PipelineRunTracker
+        v-for="run in runs"
+        :key="run.id"
+        :run-id="run.id"
+        :object-id="run.objectId"
+        :title="run.title"
+        @finished="refreshCatalog(run.view)"
+      />
+    </div>
+
+    <template v-if="tab === 'new' || tab === 'edit'">
+      <PublicationEditor
+        v-if="taxonomy"
+        :key="tab"
+        :record="tab === 'edit' ? editRecord : undefined"
+        :research="research"
+        :taxonomy="taxonomy"
+        @busy="editorBusy = $event"
+        @saved="saved"
+        @cancel="cancelEdit"
+      />
+      <div v-else-if="taxonomyError" role="alert">
+        {{ taxonomyError }}<el-button @click="fetchTaxonomy">重新加载</el-button>
+      </div>
+      <p v-else>正在读取技术领域…</p>
+    </template>
+    <div v-else class="publish-layout">
       <section class="tool-panel pool-panel" aria-labelledby="pool-title">
         <h2 id="pool-title">{{ research ? '科研成果池' : '企业需求池' }}</h2>
-        <el-radio-group v-model="publicationFilter" aria-label="发布状态">
+        <el-radio-group v-if="tab === 'pool'" v-model="publicationFilter" aria-label="发布状态">
           <el-radio-button v-for="option in filters" :key="option.value" :value="option.value">
             {{ option.label }}
           </el-radio-button>
@@ -314,11 +411,11 @@ onScopeDispose(() => {
           <p>{{ taxonomyError }}</p>
           <el-button size="small" @click="fetchTaxonomy">重试加载标签</el-button>
         </div>
-        <el-form v-if="research" class="pool-search" @submit.prevent="applySearch">
+        <el-form class="pool-search" @submit.prevent="applySearch">
           <el-input
             v-model="search"
-            aria-label="成果关键词"
-            placeholder="搜索成果关键词"
+            aria-label="关键词"
+            placeholder="搜索关键词"
             clearable
             @clear="applySearch"
           />
@@ -394,6 +491,12 @@ onScopeDispose(() => {
           </div>
 
           <template v-if="!detailBusy && detail">
+            <el-button
+              v-if="apiMode === 'http' && publicationState(detail) === 'mine'"
+              type="primary"
+              @click="edit(detail)"
+              >编辑并重算</el-button
+            >
             <h3 class="preview-title">{{ recordTitle(detail) }}</h3>
             <template v-if="achievement">
               <div class="preview-text">
@@ -483,7 +586,12 @@ onScopeDispose(() => {
             <template v-if="demand">
               <p class="preview-enterprise">
                 {{ demand.enterprise.display_name }}
-                <el-tag type="info" size="small" effect="plain" disable-transitions
+                <el-tag
+                  v-if="demand.is_simulated"
+                  type="info"
+                  size="small"
+                  effect="plain"
+                  disable-transitions
                   >模拟资料</el-tag
                 >
               </p>
@@ -549,7 +657,10 @@ onScopeDispose(() => {
                 <ul v-if="demand.technical_metrics?.length" class="metric-list">
                   <li v-for="(metric, index) in demand.technical_metrics" :key="index">
                     <span>{{ metric.name }}</span>
-                    <strong>{{ formatMetricValue(metric.value, metric.unit, '未指定') }}</strong>
+                    <strong
+                      >{{ metric.operator
+                      }}{{ formatMetricValue(metric.value, metric.unit, '未指定') }}</strong
+                    >
                   </li>
                 </ul>
                 <p v-else class="preview-note">暂无指标要求</p>
@@ -561,10 +672,7 @@ onScopeDispose(() => {
             </template>
           </template>
 
-          <div
-            v-if="publishError || (!detailBusy && detail && !selectedRun)"
-            class="publish-actions"
-          >
+          <div v-if="publishError || (!detailBusy && detail)" class="publish-actions">
             <el-alert
               v-if="publishError"
               :title="publishError"
@@ -572,7 +680,7 @@ onScopeDispose(() => {
               :closable="false"
               show-icon
             />
-            <template v-if="!detailBusy && detail && !selectedRun">
+            <template v-if="!detailBusy && detail">
               <el-button
                 v-if="publicationState(detail) === 'available'"
                 type="primary"
@@ -596,23 +704,15 @@ onScopeDispose(() => {
             </template>
           </div>
         </section>
-
-        <div v-if="runs.length" ref="trackersPanel" class="run-list">
-          <PipelineRunTracker
-            v-for="run in runs"
-            :key="run.id"
-            :run-id="run.id"
-            :object-id="run.objectId"
-            :title="run.title"
-            @finished="refreshCatalog(run.view)"
-          />
-        </div>
       </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+.run-list {
+  margin-bottom: 18px;
+}
 .publish-page {
   padding-bottom: 28px;
 }

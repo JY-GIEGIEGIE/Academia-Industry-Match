@@ -1,4 +1,6 @@
 import type {
+  Ranking,
+  ReviewStatus,
   Achievement,
   AchievementSummary,
   ApiResponse,
@@ -29,24 +31,26 @@ export interface PageParams {
   page?: number
   page_size?: number
 }
-export type PublicationStatus = 'all' | 'unpublished' | 'mine'
+export type PublicationStatus = 'all' | 'unpublished' | 'mine' | 'published'
 interface CatalogParams extends PageParams {
   publication_status?: PublicationStatus
   tech_field?: string
   keyword?: string
+  cooperation_mode?: string
+  trl_min?: number
+  trl_max?: number
 }
 export interface AchievementListParams extends CatalogParams {
   publication_year?: number
-  trl_min?: number
-  trl_max?: number
+  review_status?: ReviewStatus
 }
 export interface DemandListParams extends CatalogParams {
   required_trl?: number
   region?: string
   status?: DemandStatus
-  cooperation_mode?: string
 }
 export interface MatchListParams extends PageParams {
+  ranking?: Ranking
   min_score?: number
   is_stale?: boolean
 }
@@ -70,7 +74,7 @@ export interface ApiClient {
   getPipelineRun(id: string): Result<PipelineRun>
   retryPipelineRun(id: string): Result<PipelineRetryResult>
   getMatches(view: Perspective, id: string, params?: MatchListParams): Result<Page<MatchSummary>>
-  getMatch(id: string): Result<Match>
+  getMatch(id: string, ranking?: Ranking): Result<Match>
   createIntent(request: CreateIntentRequest): Result<Intent>
   listIntents(params?: IntentListParams): Result<Page<Intent>>
   confirmIntent(id: string): Result<IntentUpdateResult>

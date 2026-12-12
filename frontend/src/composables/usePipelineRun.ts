@@ -26,13 +26,9 @@ export function usePipelineRun({
   const retryMessage = ref('')
   const dispatchNotFound = ref(false)
   const runId = ref<string>()
+  const runInfo = ref<PipelineRun>()
   const canRetry = computed(() =>
-    Boolean(
-      runId.value &&
-      (phase.value === 'failed' ||
-        phase.value === 'paused' ||
-        (phase.value === 'unavailable' && dispatchNotFound.value)),
-    ),
+    Boolean(runId.value && phase.value === 'unavailable' && dispatchNotFound.value),
   )
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined
@@ -47,6 +43,7 @@ export function usePipelineRun({
 
   function stop() {
     revision++
+    runInfo.value = undefined
     runId.value = undefined
     querying.value = false
     retrying.value = false
@@ -63,6 +60,7 @@ export function usePipelineRun({
     try {
       const run = await fetcher(id)
       if (request !== revision) return
+      runInfo.value = run
       dispatchNotFound.value = false
       phase.value = run.status === 'running' && !automatic ? 'paused' : run.status
       message.value = ''
@@ -142,5 +140,17 @@ export function usePipelineRun({
   }
 
   if (getCurrentScope()) onScopeDispose(stop)
-  return { phase, message, querying, retrying, retryMessage, canRetry, start, stop, refresh, retry }
+  return {
+    runInfo,
+    phase,
+    message,
+    querying,
+    retrying,
+    retryMessage,
+    canRetry,
+    start,
+    stop,
+    refresh,
+    retry,
+  }
 }
