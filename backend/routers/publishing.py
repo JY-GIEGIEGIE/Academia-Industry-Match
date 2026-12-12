@@ -536,18 +536,29 @@ def update_primary_tag(
     object_id: str,
     code: str,
 ) -> None:
-    """Replace the existing primary technology tag."""
+    """Demote the previous primary tag, then promote or insert the new one.
 
-    # Only use known table/column names.
+    Keep old technology tags as secondary records so their review status,
+    evidence and model provenance are not lost. The old primary is demoted
+    before promotion to satisfy the achievement partial unique index.
+    """
+
+    # SQL identifiers are selected exclusively from this fixed allowlist.
     if (table, id_column) not in {
         ("achievement_tag", "achievement_id"),
         ("demand_tag", "demand_id"),
     }:
         raise ValueError("Unsupported tag table")
 
+    # A publisher must not approve an achievement tag by editing it.
+    review_status = "pending" if table == "achievement_tag" else "approved"
+
+    # Preserve the old row (including method/model/evidence), only clear the
+    # primary flag. No DELETE is used, even when promoting an existing tag.
     db.execute(
         text(f"""
-            DELETE FROM {table}
+            UPDATE {table}
+            SET is_primary = false
             WHERE {id_column} = :object_id
               AND dimension = 'tech_field'
               AND is_primary = true
@@ -555,18 +566,8 @@ def update_primary_tag(
         {"object_id": object_id},
     )
 
-    # Remove any pre-existing identical secondary tag,
-    # avoiding the UNIQUE(object_id, dimension, code) conflict.
-    db.execute(
-        text(f"""
-            DELETE FROM {table}
-            WHERE {id_column} = :object_id
-              AND dimension = 'tech_field'
-              AND code = :code
-        """),
-        {"object_id": object_id, "code": code},
-    )
-
+    # The target code might already exist as a secondary tag. The natural
+    # unique key allows promotion without deleting/recreating that row.
     db.execute(
         text(f"""
             INSERT INTO {table} (
@@ -575,13 +576,19 @@ def update_primary_tag(
             )
             VALUES (
                 :tag_id, :object_id, 'tech_field', :code,
-                true, 1.0, 'human', 'approved'
+                true, 1.0, 'human', :review_status
             )
+            ON CONFLICT ({id_column}, dimension, code) DO UPDATE
+            SET is_primary = true,
+                confidence = 1.0,
+                method = 'human',
+                review_status = EXCLUDED.review_status
         """),
         {
             "tag_id": f"tag_{uuid4().hex[:12]}",
             "object_id": object_id,
             "code": code,
+            "review_status": review_status,
         },
     )
 

@@ -419,15 +419,31 @@ def test_edit_primary_tag_updates_in_same_transaction(
     assert response.status_code == 200, response.text
     statements = sql_calls(db)
     tag_table = f"{kind}_tag"
-    delete_tags = [
-        (sql, params) for sql, params in statements
-        if f"DELETE FROM {tag_table}" in sql
-    ]
+    # Preserve the old primary tag and any matching secondary tag.
+    assert not find_sql(db, f"DELETE FROM {tag_table}")
+    demotions = find_sql(db, f"UPDATE {tag_table}")
+    assert len(demotions) == 1
+    assert "SET is_primary = false" in demotions[0][0]
+    assert demotions[0][1] == {"object_id": object_id}
+
     insert_tags = find_sql(db, f"INSERT INTO {tag_table}")
-    assert len(delete_tags) == 2
     assert len(insert_tags) == 1
-    assert insert_tags[0][1]["code"] == "electrolyte"
-    assert insert_tags[0][1]["object_id"] == object_id
+    insert_sql, insert_params = insert_tags[0]
+    assert "ON CONFLICT" in insert_sql
+    assert f"({id_field}, dimension, code) DO UPDATE" in insert_sql
+    assert "SET is_primary = true" in insert_sql
+    assert "review_status = EXCLUDED.review_status" in insert_sql
+    assert insert_params["code"] == "electrolyte"
+    assert insert_params["object_id"] == object_id
+    assert insert_params["review_status"] == (
+        "pending" if kind == "achievement" else "approved"
+    )
+    # The previous primary must be demoted before the target is promoted.
+    assert next(i for i, (sql, _) in enumerate(statements)
+                if f"UPDATE {tag_table}" in sql) < next(
+                    i for i, (sql, _) in enumerate(statements)
+                    if f"INSERT INTO {tag_table}" in sql
+                )
     assert "UPDATE match_score" in "\n".join(sql for sql, _ in statements)
     assert "INSERT INTO match_dispatch" in "\n".join(
         sql for sql, _ in statements
@@ -752,3 +768,25 @@ def test_extended_invalid_enum_is_rejected(
     assert response.status_code == 422
     db.execute.assert_not_called()
     dispatcher.assert_not_called()
+
+
+def test_primary_tag_update_keeps_existing_tag_history():
+    """SQL must preserve the previous row and an existing secondary target."""
+    from backend.routers.publishing import update_primary_tag
+
+    for table, id_column, status in (
+        ("achievement_tag", "achievement_id", "pending"),
+        ("demand_tag", "demand_id", "approved"),
+    ):
+        db = MagicMock()
+        update_primary_tag(db, table, id_column, "object_test", "electrolyte")
+        calls = sql_calls(db)
+        assert len(calls) == 2
+        assert "UPDATE" in calls[0][0]
+        assert "SET is_primary = false" in calls[0][0]
+        assert "DELETE" not in calls[0][0]
+        assert "ON CONFLICT" in calls[1][0]
+        assert "DELETE" not in calls[1][0]
+        assert "evidence" not in calls[1][0].split("DO UPDATE")[1]
+        assert "model" not in calls[1][0].split("DO UPDATE")[1]
+        assert calls[1][1]["review_status"] == status
