@@ -26,9 +26,9 @@ for _p in (str(_ROOT), str(_DATA_SCRIPT_DIR)):
         sys.path.insert(0, _p)
 
 from backend.db_guard import assert_writable_db
+from backend.services import match_loader
 from backend.services.reranker import rerank_matches, reranker_enabled
 from backend.worker import celery_app
-from config import PROCESSED_DIR
 from scripts.common.llm_client import DashScopeClient
 from scripts.match import b2_matcher, p1_rerank
 
@@ -58,22 +58,6 @@ def _connect():
     import psycopg  # 延迟导入，避免 worker 启动时强依赖
 
     return psycopg.connect(_dsn(), connect_timeout=5)
-
-
-def _read_jsonl(path: Path) -> list[dict]:
-    if not path.exists():
-        return []
-    records: list[dict] = []
-    with path.open("r", encoding="utf-8") as fh:
-        for line in fh:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                records.append(json.loads(line))
-            except ValueError:
-                continue
-    return records
 
 
 # ---------------------------------------------------------------------------
@@ -156,16 +140,12 @@ def _insert_match(conn, m: dict) -> None:
 # ---------------------------------------------------------------------------
 # B2 + P1 编排
 # ---------------------------------------------------------------------------
-def _compute_b2_matches(object_type: str, object_id: str, version: str) -> list[dict]:
-    labels_path = PROCESSED_DIR / f"achievements_labeled_{version}.jsonl"
-    demands_path = PROCESSED_DIR / f"demands_{version}.jsonl"
-    embeddings_path = PROCESSED_DIR / f"embeddings_{version}.jsonl"
-
-    ach_primary = b2_matcher.load_achievement_primary(labels_path)
-    ach_trl = b2_matcher.load_achievement_trl(labels_path)
-    ach_vectors = b2_matcher.load_vectors(embeddings_path, "achievement", "capability_profile")
-    demand_vectors = b2_matcher.load_vectors(embeddings_path, "demand", "need_profile")
-    demands = _read_jsonl(demands_path)
+def _compute_b2_matches(inputs: dict, object_type: str, object_id: str, version: str) -> list[dict]:
+    ach_primary = inputs["ach_primary"]
+    ach_trl = inputs["ach_trl"]
+    ach_vectors = inputs["ach_vectors"]
+    demand_vectors = inputs["demand_vectors"]
+    demands = inputs["demands"]
 
     if object_type == "demand":
         demand = next((d for d in demands if d.get("demand_id") == object_id), None)
@@ -195,18 +175,18 @@ def _compute_b2_matches(object_type: str, object_id: str, version: str) -> list[
     return matches
 
 
-def _p1_rerank(matches: list[dict], version: str, top_k: int = P1_TOP_K) -> bool:
+def _p1_rerank(inputs: dict, matches: list[dict], top_k: int = P1_TOP_K) -> bool:
     """仅对新增候选的 Top-K 做 P1；返回是否发生失败（True=有回退 B2）。"""
     if not matches:
         return False
+    demands = {d.get("demand_id"): d for d in inputs["demands"] if d.get("demand_id")}
+    labels = inputs["labels"]
+    profiles = inputs["profiles"]
+    achievements = inputs["achievements"]
     try:
-        demands = {d.get("demand_id"): d for d in _read_jsonl(PROCESSED_DIR / f"demands_{version}.jsonl")}
-        labels = {r.get("achievement_id"): r for r in _read_jsonl(PROCESSED_DIR / f"achievements_labeled_{version}.jsonl")}
-        profiles = {p.get("achievement_id"): p for p in _read_jsonl(PROCESSED_DIR / f"capability_profiles_{version}.jsonl")}
-        achievements = {a.get("achievement_id"): a for a in _read_jsonl(PROCESSED_DIR / f"achievements_clean_{version}.jsonl")}
         client = DashScopeClient()
         model = client.chat_model
-    except Exception as exc:  # noqa: BLE001 —— 无法加载上下文/初始化客户端 → 整体 P1 回退
+    except Exception as exc:  # noqa: BLE001 —— 无法初始化客户端 → 整体 P1 回退
         print(f"[P1] 初始化失败，整体回退 B2：{exc}", file=sys.stderr)
         return True
 
@@ -243,7 +223,9 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
     run_id = run_id or f"match-{object_type}-{object_id}-{_now():%Y%m%d%H%M%S}"
     _set_status(run_id, "running", config={"object_type": object_type, "object_id": object_id, "version": version})
     try:
-        matches = _compute_b2_matches(object_type, object_id, version)
+        # 从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
+        inputs = match_loader.load_matching_inputs()
+        matches = _compute_b2_matches(inputs, object_type, object_id, version)
         match_ids = [m["match_id"] for m in matches]
         with _connect() as conn:
             existing = _existing_match_ids(conn, match_ids)
@@ -260,7 +242,8 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
             )
 
         # 先查已有 match_id，再只对新增候选做 P1，避免重复 LLM 调用。
-        p1_failed = _p1_rerank(new_matches, version)
+        safe_new_matches = [m for m in new_matches if isinstance(m, dict)]
+        p1_failed = _p1_rerank(inputs, safe_new_matches)
 
         inserted = 0
         with _connect() as conn:

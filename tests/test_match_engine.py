@@ -193,6 +193,7 @@ class TestCeleryTasks(unittest.TestCase):
         ]
         # _run_match(object_type, object_id, run_id, version)
         with mock.patch("backend.tasks._set_status"), \
+             mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={}), \
              mock.patch("backend.tasks._connect"), \
              mock.patch("backend.tasks._compute_b2_matches", return_value=matches), \
              mock.patch("backend.tasks._p1_rerank", return_value=False), \
@@ -210,6 +211,7 @@ class TestCeleryTasks(unittest.TestCase):
     def test_unknown_object_is_failed_not_success_zero(self):
         """未知发布对象必须失败，不能写成 success 0。"""
         with mock.patch("backend.tasks._set_status") as set_status, \
+             mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={}), \
              mock.patch("backend.tasks._compute_b2_matches", side_effect=MatchObjectNotFound("missing")):
             with self.assertRaises(MatchObjectNotFound):
                 _run_match("demand", "dem_missing", "run_missing", "v0.1.2")
