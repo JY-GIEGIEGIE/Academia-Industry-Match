@@ -1,15 +1,15 @@
 # ============================================================
-# S-19 产品 API 路由、创建、导入及异常场景测试
+# S-19 产品 API 初始接口骨架测试
 #
 # 功能说明：
-# 1. 验证 S-19 注册、创建、导入与反馈 API 的路由、HTTP 方法及响应模型
+# 1. 验证 S-19 六个新增 API 的路由、HTTP 方法及响应模型
 # 2. 检查用户注册参数、联系方式及行业/地区枚举校验
 # 3. 验证 JWT 身份认证与 researcher / enterprise 角色权限
 # 4. 测试 PDF 文件类型、大小、完整性及文本提取校验
 # 5. 检查成果、需求及匹配反馈的字段和枚举约束
 # 6. 验证 401 / 403 / 413 / 415 / 422 / 503 错误响应
 # 7. 检查静态路由优先级，防止被动态 /{id} 路由捕获
-# 8. 验证注册、创建、DOI/PDF 导入的成功响应及反馈骨架 503 状态
+# 8. 确认注册与成果/需求创建成功返回 200，未实现的接口仍返回 503 / 50301
 # 9. DOI 不存在时返回 404
 # 10. DOI 格式错误时返回 422
 # 11. OpenAlex 服务不可用时返回 502
@@ -26,6 +26,7 @@
 # ============================================================
 
 import pytest
+import json
 import pymupdf
 
 from unittest.mock import patch, call
@@ -885,3 +886,126 @@ def test_pdf_invalid_suggestions_normalized(
     assert data["suggested_tech_field"] == expected_tech
     assert data["suggested_trl"] == expected_trl
     assert data["source"] == "user_pdf"
+
+
+# -------- S-19: /achievements/create optional-field persistence --------
+
+
+def _creation_sql_calls(db):
+    return [
+        (str(call.args[0]), call.args[1] if len(call.args) > 1 else {})
+        for call in db.execute.call_args_list
+    ]
+
+
+def test_achievement_create_persists_optional_tags_and_extraction(
+    researcher, db, creation_mocks
+):
+    payload = {
+        **ACHIEVEMENT_VALID,
+        "trl": 6,
+        "key_metrics": [{"name": "energy_density", "value": 260, "unit": "Wh/kg"}],
+        "application_scenarios": ["ev_power"],
+        "cooperation_modes": ["joint_rd"],
+    }
+    response = researcher.post("/api/v1/achievements/create", json=payload)
+    assert response.status_code == 200, response.text
+    achievement_id = response.json()["data"]["achievement_id"]
+    calls = _creation_sql_calls(db)
+
+    tags = [(sql, params) for sql, params in calls
+            if "INSERT INTO achievement_tag" in sql]
+    assert len(tags) == 3  # primary, application scenario, cooperation mode
+    actual_tags = {(params.get("dimension", "tech_field"), params["code"])
+                   for _, params in tags}
+    assert actual_tags == {
+        ("tech_field", "electrolyte"),
+        ("application_scenario", "ev_power"),
+        ("cooperation_mode", "joint_rd"),
+    }
+    for _, params in tags:
+        assert params["achievement_id"] == achievement_id
+
+    provenance = [(sql, params) for sql, params in calls
+                  if "INSERT INTO pipeline_run" in sql]
+    extraction = [(sql, params) for sql, params in calls
+                  if "INSERT INTO achievement_extraction" in sql]
+    assert len(provenance) == 1
+    assert len(extraction) == 1
+    assert extraction[0][1]["object_id"] == achievement_id
+    assert extraction[0][1]["trl"] == 6
+    assert json.loads(extraction[0][1]["key_metrics"]) == payload["key_metrics"]
+    assert extraction[0][1]["run_id"] == provenance[0][1]["run_id"]
+    assert json.loads(provenance[0][1]["config"])["source"] == "manual_create"
+
+    assert "INSERT INTO match_dispatch" in calls[-1][0]
+    db.commit.assert_called_once()
+    creation_mocks.assert_called_once_with(db, response.json()["data"]["run_id"])
+
+
+def test_achievement_create_with_trl_only_creates_extraction(
+    researcher, db, creation_mocks
+):
+    response = researcher.post(
+        "/api/v1/achievements/create",
+        json={**ACHIEVEMENT_VALID, "trl": 4},
+    )
+    assert response.status_code == 200, response.text
+    calls = _creation_sql_calls(db)
+    extraction = [params for sql, params in calls
+                  if "INSERT INTO achievement_extraction" in sql]
+    assert len(extraction) == 1
+    assert extraction[0]["trl"] == 4
+    assert json.loads(extraction[0]["key_metrics"]) == []
+
+
+def test_achievement_create_omitted_optional_values_do_not_create_extraction(
+    researcher, db, creation_mocks
+):
+    response = researcher.post(
+        "/api/v1/achievements/create", json=ACHIEVEMENT_VALID,
+    )
+    assert response.status_code == 200, response.text
+    calls = _creation_sql_calls(db)
+    assert not any("INSERT INTO achievement_extraction" in sql for sql, _ in calls)
+    assert not any("INSERT INTO pipeline_run" in sql for sql, _ in calls)
+
+
+@pytest.mark.parametrize("field,value", [
+    ("application_scenarios", ["not_a_scenario"]),
+    ("cooperation_modes", ["not_a_mode"]),
+    ("application_scenarios", ["ev_power", "ev_power"]),
+])
+def test_achievement_create_rejects_invalid_optional_tag_values(
+    researcher, db, creation_mocks, field, value
+):
+    response = researcher.post(
+        "/api/v1/achievements/create",
+        json={**ACHIEVEMENT_VALID, field: value},
+    )
+    assert response.status_code == 422, response.text
+    db.execute.assert_not_called()
+    db.commit.assert_not_called()
+    creation_mocks.assert_not_called()
+
+
+def test_achievement_create_optional_field_db_failure_rolls_back(
+    researcher, db, creation_mocks
+):
+    from unittest.mock import MagicMock
+    from sqlalchemy.exc import IntegrityError
+
+    def execute(query, params=None):
+        if "INSERT INTO achievement_extraction" in str(query):
+            raise IntegrityError(str(query), params, Exception("constraint failed"))
+        return MagicMock()
+
+    db.execute.side_effect = execute
+    response = researcher.post(
+        "/api/v1/achievements/create",
+        json={**ACHIEVEMENT_VALID, "trl": 7},
+    )
+    assert response.status_code == 409, response.text
+    db.rollback.assert_called_once()
+    db.commit.assert_not_called()
+    creation_mocks.assert_not_called()

@@ -476,8 +476,9 @@ def _replace_achievement_dimension(db: Session, achievement_id: str,
 
 
 def _save_achievement_extraction(db: Session, achievement_id: str,
-                                 record: dict, changed: dict):
-    """Maintain FK provenance for manually edited TRL/metrics."""
+                                 record: dict, changed: dict,
+                                 *, provenance: str = "manual_edit"):
+    """Persist TRL/metrics with a provenance pipeline_run for the FK."""
     if not {"trl", "key_metrics"}.intersection(changed):
         return
     extraction_run_id = f"run_{uuid4().hex}"
@@ -490,7 +491,7 @@ def _save_achievement_extraction(db: Session, achievement_id: str,
             1, 1, CAST(:config AS jsonb), :dataset_version
         )
     """), {"run_id": extraction_run_id,
-           "config": json.dumps({"source": "manual_edit", "object_id": achievement_id}),
+           "config": json.dumps({"source": provenance, "object_id": achievement_id}),
            "dataset_version": record.get("dataset_version") or "v0.1.2"})
     db.execute(text("""
         INSERT INTO achievement_extraction (
@@ -1237,6 +1238,10 @@ def create_achievement(
             detail="Invalid primary technology field",
         )
 
+    # Avoid accepting taxonomy values that cannot be persisted correctly.
+    _validate_enum_list("application_scenario", request.application_scenarios)
+    _validate_enum_list("cooperation_mode", request.cooperation_modes)
+
     achievement_id = f"ach_user_{uuid4().hex[:12]}"
     run_id = f"run_{uuid4().hex}"
 
@@ -1358,6 +1363,45 @@ def create_achievement(
                 "code": request.primary_tech_field,
             },
         )
+
+        # Persist the optional, multi-valued fields as reviewed user tags.
+        # Do not silently drop submitted scenarios or cooperation modes.
+        for dimension, codes in (
+            ("application_scenario", request.application_scenarios),
+            ("cooperation_mode", request.cooperation_modes),
+        ):
+            for code in codes:
+                db.execute(
+                    text("""
+                        INSERT INTO achievement_tag (
+                            tag_id, achievement_id, dimension, code,
+                            is_primary, confidence, method, review_status
+                        ) VALUES (
+                            :tag_id, :achievement_id, :dimension, :code,
+                            false, 1.0, 'human', 'pending'
+                        )
+                    """),
+                    {
+                        "tag_id": f"tag_{uuid4().hex[:12]}",
+                        "achievement_id": achievement_id,
+                        "dimension": dimension,
+                        "code": code,
+                    },
+                )
+
+        # achievement_extraction requires extraction_run_id referencing
+        # pipeline_run. Create its provenance record in this transaction.
+        # No record is required when both optional values are omitted.
+        extraction_values = {}
+        if request.trl is not None:
+            extraction_values["trl"] = request.trl
+        if request.key_metrics:
+            extraction_values["key_metrics"] = request.key_metrics
+        if extraction_values:
+            _save_achievement_extraction(
+                db, achievement_id, {"dataset_version": "v0.1.2"},
+                extraction_values, provenance="manual_create",
+            )
 
         # Insert pending match dispatch
         insert_match_dispatch(
