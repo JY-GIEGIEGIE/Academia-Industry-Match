@@ -338,3 +338,35 @@ def test_put_success_response_schema(path, response_model, data_model, id_field)
     assert {"string", "null"} <= {
         part.get("type") for part in run_id_type.get("anyOf", [])
     }
+
+
+# ---------- S-19 Q1: New-create dispatch response contract ----------
+
+def test_s19_create_dispatch_status_openapi_contract():
+    schema = app.openapi()
+    definitions = schema["components"]["schemas"]
+    for path, model in (
+        ("/api/v1/achievements/create", "AchievementCreateData"),
+        ("/api/v1/demands/create", "DemandCreateData"),
+    ):
+        operation = schema["paths"][path]["post"]
+        assert "200" in operation["responses"]
+        payload = definitions[model]
+        assert "dispatch_status" in payload["properties"]
+        status = payload["properties"]["dispatch_status"]
+        assert status.get("enum") == ["submitted", "retryable"] or (
+            set(status.get("enum", [])) == {"submitted", "retryable"}
+        )
+        assert "dispatch_status" in payload["properties"]
+
+
+def test_s19_legacy_publish_response_excludes_dispatch_status():
+    schema = app.openapi()
+    definitions = schema["components"]["schemas"]
+    for path, model in (
+        ("/api/v1/achievements", "AchievementPublishData"),
+        ("/api/v1/demands", "DemandPublishData"),
+    ):
+        operation = schema["paths"][path]["post"]
+        assert "503" in operation["responses"]
+        assert "dispatch_status" not in definitions[model]["properties"]

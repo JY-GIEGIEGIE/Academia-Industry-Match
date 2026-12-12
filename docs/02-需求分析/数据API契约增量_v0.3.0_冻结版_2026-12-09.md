@@ -169,6 +169,8 @@ CREATE INDEX IF NOT EXISTS ix_match_feedback_rating ON match_feedback (rating, u
 1. **`POST /api/v1/achievements/import/doi`**：
    - 请求体：`{ "doi": "10.1021/acsenergylett.1c02428" }`（兼容 `https://doi.org/` / `http://dx.doi.org/` / `doi:` 前缀自动归一化）。
    - 错误口径：DOI 输入格式不合法返回 `42201`；合法 DOI 在 OpenAlex 未收录或未找到返回 `40401`；OpenAlex 上游超时或响应异常返回 `50201`。
+
+   - **S-19 Q2 增补（DOI 无摘要）：** 合法 DOI 已被 OpenAlex 收录、且有来源 ID 和标题，但无可用摘要时，`POST /api/v1/achievements/import/doi` 返回 HTTP `200` 预填草案，`abstract_original` 固定为 `""`。用户应在调用 `/achievements/create` 前手动补充摘要；`/create` 的摘要长度校验不变。DOI 格式错误 `42201`、未收录 `40401`、上游异常 `50201` 口径不变；PDF 缺少必要标题／摘要不适用此放宽。
    - 返回 `data`：`{ "source": "openalex", "source_id": "W...", "doi": "...", "source_url": "...", "title_original": "...", "abstract_original": "...", "publication_year": 2022, "type": "article", "language": "en" }`。**严格剥离作者与机构字段**；若上游缺少 `type`，预填草案默认给 `"article"`；若上游失败，前端保留手动录入入口。
 
 2. **`POST /api/v1/achievements/import/pdf`**：
@@ -185,6 +187,9 @@ CREATE INDEX IF NOT EXISTS ix_match_feedback_rating ON match_feedback (rating, u
    - 必填：`title`、`pain_point`、`expected_solution`、`required_trl`（`1..9`）、`primary_tech_field`（来自 taxonomy）；
    - 可选：`technical_metrics`（`[{name, operator, value, unit}]`）、`budget_range`、`timeline`、`cooperation_modes`、`application_scenarios`、`region`（缺省 `'other'`）、`valid_until`（缺省 `今天 + 90 天`）。
    - 行为：生成 `dem_user_<uuid12>`，自动关联当前企业用户的 `app_user.enterprise_id`（若演示企业账号缺失则绑定 `ent_006`），按 §2.2.1 补齐 `status='active'`、`source_note='user_created'`、`is_simulated=false` 等 `NOT NULL` 字段，按 §2.2.2 在同一事务内同步写入 `demand.tech_fields` 与 `demand_tag(is_primary=true, method='human')`，插入 `match_dispatch(pending)` 并入队在线抽取+匹配，返回 `200` `{ "demand_id": "...", "run_id": "..." }`。
+
+
+   - **S-19 Q1 契约增补（投递失败）：** 自由新建成果和需求接口的 HTTP `200` 响应 `data` 均增加必返 `dispatch_status: "submitted" | "retryable"`，与 `match_dispatch.dispatch_status` 的对应枚举值一致。`submitted` 表示成功投递；`retryable` 表示业务记录与 `match_dispatch` 已成功落库、但 Celery 投递失败，原 `run_id` 可通过 `POST /api/v1/pipeline-runs/{run_id}/retry` 恢复（成功返回 HTTP `202`）。此增补**仅适用** `/achievements/create` 与 `/demands/create`；存量绑定 `POST /achievements`、`POST /demands` 投递失败依旧返回 HTTP `503` 与统一错误信封。
 
 5. **`PUT /api/v1/achievements/{achievement_id}` 与 `PUT /api/v1/demands/{demand_id}`**：
    - 权限校验：仅允许 `publisher_user_id === current_user.user_id`（否则 `40301`；记录不存在返回 `40401`）。
