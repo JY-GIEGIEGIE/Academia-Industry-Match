@@ -1100,3 +1100,22 @@ td {
     scroll-behavior: auto !important;
   }
 }
+.form-columns {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
+}
+.action-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.action-row .el-button + .el-button {
+  margin-left: 0;
+}
+@media (max-width: 760px) {
+  .form-columns {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

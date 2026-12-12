@@ -1,14 +1,16 @@
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { onScopeDispose, ref } from 'vue'
 import { ApiError } from '../api/error'
-import { auth } from '../auth'
+import { auth, refreshUnread } from '../auth'
 
-type IntentAction = 'create' | 'confirm' | 'decline'
+type IntentAction = 'create' | 'confirm' | 'decline' | 'close'
 const successMessages = {
+  close: '合作意向已关闭',
   confirm: '已确认合作意向',
   decline: '已拒绝合作意向',
 }
 const errorMessages = {
+  close: '暂时无法关闭意向，请重试',
   create: '暂时无法表达合作意向，请重试',
   confirm: '暂时无法确认合作意向，请重试',
   decline: '暂时无法拒绝合作意向，请重试',
@@ -50,12 +52,14 @@ export function useIntentActions(scope: () => string = () => '') {
     pending.value = { action, id }
     actionError.value = ''
     try {
-      if (action === 'decline') {
+      if (action === 'decline' || action === 'close' || action === 'confirm') {
+        const accepting = action === 'confirm'
+        const verb = accepting ? '确认' : action === 'close' ? '关闭' : '拒绝'
         const accepted = await ElMessageBox.confirm(
-          '拒绝后将不披露演示联系方式。',
-          '拒绝合作意向',
+          accepting ? '确认后，双方可查看彼此的联系方式。' : `${verb}后将不披露联系方式。`,
+          `${verb}合作意向`,
           {
-            confirmButtonText: '确认拒绝',
+            confirmButtonText: accepting ? '确认合作' : `确认${verb}`,
             cancelButtonText: '取消',
             type: 'warning',
           },
@@ -71,6 +75,7 @@ export function useIntentActions(scope: () => string = () => '') {
       ElMessage.success(
         action === 'create' ? `已表达合作意向，等待${otherParty}确认` : successMessages[action],
       )
+      void refreshUnread()
       await refresh()
     } catch (error) {
       if (!isCurrent()) return

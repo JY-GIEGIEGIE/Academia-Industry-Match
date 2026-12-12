@@ -17,6 +17,12 @@ export const router = createRouter({
       meta: { title: '登录' },
     },
     {
+      path: '/admin',
+      name: 'admin',
+      component: () => import('./views/AdminView.vue'),
+      meta: { requiresAuth: true, title: '管理后台' },
+    },
+    {
       path: '/recommendations',
       component: () => import('./views/Recommendations.vue'),
       meta: { requiresAuth: true, title: '为你推荐' },
@@ -75,6 +81,10 @@ router.beforeEach(async (to) => {
   await restoreSession()
   if (to.meta.requiresAuth && !auth.isAuthenticated) return loginRoute(to.fullPath)
   if (auth.user) {
+    if (auth.isAdmin && to.name !== 'admin' && to.name !== 'match-detail')
+      return { name: 'admin', replace: true }
+    if (!auth.isAdmin && to.name === 'admin')
+      return { ...recommendationsRoute(auth.user.role), replace: true }
     if (to.name === 'login') return { ...recommendationsRoute(auth.user.role), replace: true }
     if (to.path === '/recommendations') {
       const ownRoute = recommendationsRoute(auth.user.role, to.query)

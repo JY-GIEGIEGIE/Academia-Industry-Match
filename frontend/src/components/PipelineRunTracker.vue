@@ -10,10 +10,29 @@ const props = defineProps<{
   title: string
 }>()
 const emit = defineEmits<{ finished: [] }>()
-const { phase, message, querying, retrying, retryMessage, canRetry, start, refresh, retry } =
-  usePipelineRun({
-    onFinished: () => emit('finished'),
-  })
+const steps: Record<string, string> = {
+  queued: '排队中',
+  extracting: '抽取技术信息',
+  embedding: '生成语义向量',
+  matching_b2: '基础匹配',
+  reranking: '领域重排',
+  matching_p1: '精排与风险分析',
+  done: '任务完成',
+}
+const {
+  runInfo,
+  phase,
+  message,
+  querying,
+  retrying,
+  retryMessage,
+  canRetry,
+  start,
+  refresh,
+  retry,
+} = usePipelineRun({
+  onFinished: () => emit('finished'),
+})
 watch(() => props.runId, start, { immediate: true })
 const recommendations = computed(() => {
   const route = recommendationsRoute(auth.isResearcher ? 'researcher' : 'enterprise')
@@ -29,7 +48,7 @@ const status = computed(() => {
     case 'partial':
       return { type: 'warning', title: '基础匹配已完成，部分精排已回退至基础结果' } as const
     case 'failed':
-      return { type: 'error', title: '匹配任务执行失败' } as const
+      return { type: 'error', title: '匹配任务执行失败，请联系管理员重跑。' } as const
     case 'paused':
       return { type: 'warning', title: '匹配状态查询已暂停' } as const
     case 'unavailable':
@@ -44,8 +63,14 @@ const status = computed(() => {
   <section class="tool-panel run-tracker">
     <h2>匹配任务状态</h2>
     <p>{{ title }}</p>
+    <p v-if="phase === 'failed' || phase === 'partial'" class="small-note">任务编号：{{ runId }}</p>
     <div aria-live="polite">
       <el-alert :title="status.title" :type="status.type" :closable="false" show-icon />
+    </div>
+    <div v-if="runInfo" aria-live="polite">
+      <p>{{ runInfo.step ? steps[runInfo.step] : '' }} {{ runInfo.step_message }}</p>
+      <el-progress v-if="runInfo.progress != null" :percentage="runInfo.progress" />
+      <p v-else class="small-note">暂无进度</p>
     </div>
     <p v-if="retryMessage" class="small-note" role="status">{{ retryMessage }}</p>
     <el-button

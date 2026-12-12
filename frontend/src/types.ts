@@ -28,6 +28,7 @@ export interface Metric {
   name: string
   value: string
   unit: string
+  operator?: string
   evidence?: string
 }
 export interface Publication {
@@ -35,6 +36,8 @@ export interface Publication {
   published_at?: string | null
 }
 export interface AchievementSummary extends Publication {
+  review_status?: string
+  cooperation_modes?: string[]
   achievement_id: string
   title_original: string
   abstract_preview: string | null
@@ -112,6 +115,8 @@ export interface Evidence {
 }
 export interface MatchSummary {
   match_id: string
+  ranking_score?: number | null
+  reranker_score?: number | null
   total_score: number
   tag_score: number
   semantic_score: number
@@ -143,11 +148,13 @@ export interface Fixtures {
   taxonomy: Taxonomy
 }
 
-export type UserRole = 'researcher' | 'enterprise'
+export type UserRole = 'researcher' | 'enterprise' | 'admin'
 export interface User {
   user_id: string
   username: string
   role: UserRole
+  organization?: string
+  is_demo?: boolean
   display_name: string
 }
 export interface LoginData {
@@ -171,6 +178,9 @@ export interface PublishDemandResult {
   run_id: string
 }
 export interface PipelineRun {
+  step?: string | null
+  step_message?: string | null
+  progress?: number | null
   run_id: string
   stage: string
   status: 'running' | 'success' | 'partial' | 'failed'
@@ -184,10 +194,12 @@ export interface PipelineRetryResult {
 }
 export type IntentStatus = 'expressed' | 'confirmed' | 'declined' | 'closed'
 export interface CreateIntentRequest {
+  note?: string | null
   achievement_id: string
   demand_id: string
 }
 export interface Intent extends CreateIntentRequest {
+  closed_at?: string | null
   intent_id: string
   match_id: string | null
   initiator_user_id: string
@@ -206,6 +218,8 @@ export interface IntentStatusUpdate {
 export type IntentUpdateResult = Intent | IntentStatusUpdate
 
 interface ContactFields {
+  organization?: string | null
+  is_simulated?: boolean
   name?: string | null
   email?: string | null
   phone?: string | null
@@ -215,7 +229,7 @@ export interface PartyIntentContact {
   status: 'confirmed'
   researcher_contact: ContactFields
   enterprise_contact: ContactFields
-  is_simulated: true
+  is_simulated: boolean
 }
 export interface SimpleIntentContact {
   intent_id: string
@@ -226,6 +240,98 @@ export interface SimpleIntentContact {
 export type IntentContactResponse = PartyIntentContact | SimpleIntentContact
 export interface IntentContact {
   intent_id: string
-  is_simulated: true
+  is_simulated: boolean
   contacts: (ContactFields & { role?: UserRole })[]
+}
+export type Ranking = 'default' | 'reranker'
+export type ReviewStatus = 'needs_review' | 'pending' | 'approved' | 'rejected'
+export interface ProfileFields {
+  display_name: string
+  organization: string
+  contact_email: string | null
+  contact_phone: string | null
+}
+export interface Profile extends User, ProfileFields {
+  organization: string
+  enterprise_id: string | null
+  is_demo: boolean
+}
+export interface Registration extends ProfileFields {
+  username: string
+  password: string
+  role: 'researcher' | 'enterprise'
+  industry?: string
+  region?: string
+}
+interface PublicationFields {
+  primary_tech_field: string
+  application_scenarios?: string[]
+  cooperation_modes?: string[]
+}
+export interface AchievementInput extends PublicationFields {
+  title_original: string
+  abstract_original: string
+  source?: 'user_manual' | 'openalex' | 'user_pdf'
+  source_id?: string
+  doi?: string
+  source_url?: string
+  publication_year?: number
+  type?: string
+  language?: string
+  trl?: number | null
+  key_metrics?: Metric[]
+}
+export interface DemandInput extends PublicationFields {
+  title: string
+  pain_point: string
+  expected_solution: string
+  required_trl: number
+  technical_metrics?: Metric[]
+  budget_range?: string | null
+  timeline?: string | null
+  region?: string
+  valid_until?: string
+}
+export interface DoiDraft extends Omit<AchievementInput, 'primary_tech_field'> {
+  source: 'openalex'
+}
+export interface PdfDraft {
+  source: 'user_pdf'
+  type: 'article'
+  title_original: string
+  abstract_original: string
+  suggested_tech_field: string | null
+  suggested_trl: number | null
+  suggested_metrics: Metric[]
+  raw_excerpt: string
+}
+export const feedbackReasons = {
+  field_mismatch: '领域不符',
+  trl_gap: '成熟度差距',
+  metric_shortfall: '指标不足',
+  coop_conflict: '合作方式冲突',
+  evidence_weak: '证据不足',
+} as const
+export interface FeedbackInput {
+  rating: 'useful' | 'neutral' | 'irrelevant'
+  reason_tags: (keyof typeof feedbackReasons)[]
+  comment: string | null
+}
+export interface Feedback extends FeedbackInput {
+  match_id: string
+  feedback_id: string
+  updated_at: string
+}
+export interface ReviewInput {
+  review_status: 'approved' | 'rejected'
+  primary_tech_field?: string
+  trl?: number
+  review_note?: string
+}
+export type ReviewItem = Pick<Achievement, 'achievement_id' | 'title_original' | 'review_status'> &
+  Partial<Achievement> & { primary_tech_field?: string; review_note?: string }
+export interface AdminRun extends PipelineRun {
+  object_id?: string
+  dispatch_status?: string
+  error_summary?: string | null
 }

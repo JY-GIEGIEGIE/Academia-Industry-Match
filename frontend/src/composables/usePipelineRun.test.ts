@@ -104,6 +104,7 @@ for (const status of ['partial', 'failed'] as const) {
     await tick()
     await tick(500)
     assert.equal(tracker.phase.value, status)
+    assert.equal(tracker.canRetry.value, false)
     await tick(60000)
     assert.equal(calls, 2)
     assert.deepEqual(finished, status === 'partial' ? ['partial'] : [])
@@ -135,7 +136,7 @@ test('pauses at 60 seconds and keeps each manual refresh to a single query', asy
   assert.equal(calls, 30)
   await tick(1)
   assert.equal(tracker.phase.value, 'paused')
-  assert.equal(tracker.canRetry.value, true)
+  assert.equal(tracker.canRetry.value, false)
   await tick(60000)
   assert.equal(calls, 30)
   await tracker.refresh()
@@ -235,9 +236,11 @@ test('a retry conflict refreshes the original run immediately and shows a status
   const tick = clock(t)
   const calls: string[] = []
   const tracker = usePipelineRun({
+    pollInterval: 10000,
     fetcher: async (id) => {
       calls.push(`get ${id}`)
-      return result(calls.length === 1 ? 'failed' : 'success', id)
+      if (calls.length <= 2) throw new ApiError(40401, 'Not started', 404)
+      return result('success', id)
     },
     retryer: async (id) => {
       calls.push(`retry ${id}`)
@@ -246,9 +249,10 @@ test('a retry conflict refreshes the original run immediately and shows a status
   })
   tracker.start('run-1')
   await tick()
+  await tick(10000)
   assert.equal(tracker.canRetry.value, true)
   await Promise.all([tracker.retry(), tracker.refresh(), tracker.retry()])
-  assert.deepEqual(calls, ['get run-1', 'retry run-1', 'get run-1'])
+  assert.deepEqual(calls, ['get run-1', 'get run-1', 'retry run-1', 'get run-1'])
   assert.equal(tracker.phase.value, 'success')
   assert.equal(tracker.retrying.value, false)
   assert.match(tracker.retryMessage.value, /可能已启动/)
@@ -259,9 +263,11 @@ test('a late retry response cannot restart tracking after the run changes', asyn
   const calls: string[] = []
   let resolveRetry!: () => void
   const tracker = usePipelineRun({
+    pollInterval: 10000,
     fetcher: async (id) => {
       calls.push(id)
-      return result(id === 'run-1' ? 'failed' : 'success', id)
+      if (id === 'run-1') throw new ApiError(40401, 'Not started', 404)
+      return result('success', id)
     },
     retryer: () =>
       new Promise<void>((resolve) => {
@@ -270,11 +276,12 @@ test('a late retry response cannot restart tracking after the run changes', asyn
   })
   tracker.start('run-1')
   await tick()
+  await tick(10000)
   const retry = tracker.retry()
   tracker.start('run-2')
   resolveRetry()
   await retry
-  assert.deepEqual(calls, ['run-1', 'run-2'])
+  assert.deepEqual(calls, ['run-1', 'run-1', 'run-2'])
   assert.equal(tracker.phase.value, 'success')
   assert.equal(tracker.retrying.value, false)
 })
