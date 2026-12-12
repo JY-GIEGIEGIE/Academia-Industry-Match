@@ -169,6 +169,8 @@ CREATE INDEX IF NOT EXISTS ix_match_feedback_rating ON match_feedback (rating, u
 1. **`POST /api/v1/achievements/import/doi`**：
    - 请求体：`{ "doi": "10.1021/acsenergylett.1c02428" }`（兼容 `https://doi.org/` / `http://dx.doi.org/` / `doi:` 前缀自动归一化）。
    - 错误口径：DOI 输入格式不合法返回 `42201`；合法 DOI 在 OpenAlex 未收录或未找到返回 `40401`；OpenAlex 上游超时或响应异常返回 `50201`。
+
+   - **S-19 Q2 增补（DOI 无摘要）：** 合法 DOI 已被 OpenAlex 收录、且有来源 ID 和标题，但无可用摘要时，`POST /api/v1/achievements/import/doi` 返回 HTTP `200` 预填草案，`abstract_original` 固定为 `""`。用户应在调用 `/achievements/create` 前手动补充摘要；`/create` 的摘要长度校验不变。DOI 格式错误 `42201`、未收录 `40401`、上游异常 `50201` 口径不变；PDF 缺少必要标题／摘要不适用此放宽。
    - 返回 `data`：`{ "source": "openalex", "source_id": "W...", "doi": "...", "source_url": "...", "title_original": "...", "abstract_original": "...", "publication_year": 2022, "type": "article", "language": "en" }`。**严格剥离作者与机构字段**；若上游缺少 `type`，预填草案默认给 `"article"`；若上游失败，前端保留手动录入入口。
 
 2. **`POST /api/v1/achievements/import/pdf`**：

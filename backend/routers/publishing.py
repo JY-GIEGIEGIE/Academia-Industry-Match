@@ -945,11 +945,8 @@ def import_achievement_doi(
             detail="OpenAlex returned incomplete metadata",
         )
 
-    if not abstract.strip():
-        raise HTTPException(
-            status_code=422,
-            detail="OpenAlex has no abstract; use manual entry",
-        )
+    # A valid OpenAlex record can lack an indexed abstract. Return an editable
+    # draft; /achievements/create still validates the manually completed text.
 
     work_type = work.get("type") or "article"
     allowed_types = {

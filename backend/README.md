@@ -326,6 +326,9 @@ S-19 DOI/PDF 导入接口返回**预填草案，不直接写入业务数据库�
 
 **兼容性说明：** 存量绑定发布 `POST /api/v1/achievements` 与 `POST /api/v1/demands` 仍在 Celery 投递失败时返回 HTTP `503` 及统一错误信封（`data: null`），**不**包含 `dispatch_status`。两种发布入口的失败响应有意不对称，避免改变 v0.1.2 契约。
 
+
+**S-19 Q2 DOI 无摘要口径：** 若 OpenAlex 已收录有效 DOI 且返回标题与来源 ID，但未提供摘要（`abstract_inverted_index` 为空或 `null`），导入接口仍返回 HTTP `200`、`abstract_original=""` 的可编辑预填草案；前端需提示用户在调用 `/achievements/create` 前手动补齐摘要（新建接口原有最少 30 字符校验不变）。无效 DOI 仍返回 `422`、未收录返回 `404`、上游异常返回 `502`；PDF 解析缺少必要标题／摘要时的错误处理不变。
+
 ### 4.3 标签与分类
 
 | 方法 | 路径 | 功能 |

@@ -1072,3 +1072,49 @@ def test_create_response_contract_includes_dispatch_status():
         # Accept both the inline enum and a referenced Literal definition.
         assert "dispatch_status" in schemas[model]["properties"]
         assert "submitted" in str(status) or "enum" in str(status)
+
+
+# ---------- S-19 Q2: OpenAlex may have a valid work without an abstract ----------
+
+@pytest.mark.parametrize("abstract_index", [None, {}])
+def test_s19_q2_doi_without_abstract_returns_draft(researcher, abstract_index):
+    work = {
+        "id": "https://openalex.org/W12345",
+        "title": "Battery Research Without Abstract",
+        "abstract_inverted_index": abstract_index,
+        "publication_year": 2025,
+        "type": "article",
+        "language": "en",
+    }
+    with patch(
+        "backend.routers.publishing.fetch_openalex_work", return_value=work
+    ) as fetch:
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": "https://doi.org/10.1000/no-abstract"},
+        )
+    assert response.status_code == 200, response.text
+    data = response.json()["data"]
+    assert response.json()["code"] == 0
+    assert data["source"] == "openalex"
+    assert data["source_id"] == "W12345"
+    assert data["doi"] == "10.1000/no-abstract"
+    assert data["title_original"] == work["title"]
+    assert data["abstract_original"] == ""
+    fetch.assert_called_once_with("10.1000/no-abstract")
+
+
+def test_s19_q2_doi_existing_abstract_is_preserved(researcher):
+    work = {
+        "id": "https://openalex.org/W55555",
+        "title": "Battery Technology",
+        "abstract_inverted_index": {"Battery": [0], "research": [1]},
+        "type": "article",
+    }
+    with patch("backend.routers.publishing.fetch_openalex_work", return_value=work):
+        response = researcher.post(
+            "/api/v1/achievements/import/doi",
+            json={"doi": "10.1000/with-abstract"},
+        )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["abstract_original"] == "Battery research"
