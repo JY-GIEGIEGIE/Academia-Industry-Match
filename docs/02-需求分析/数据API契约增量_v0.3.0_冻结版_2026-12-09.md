@@ -186,6 +186,9 @@ CREATE INDEX IF NOT EXISTS ix_match_feedback_rating ON match_feedback (rating, u
    - 可选：`technical_metrics`（`[{name, operator, value, unit}]`）、`budget_range`、`timeline`、`cooperation_modes`、`application_scenarios`、`region`（缺省 `'other'`）、`valid_until`（缺省 `今天 + 90 天`）。
    - 行为：生成 `dem_user_<uuid12>`，自动关联当前企业用户的 `app_user.enterprise_id`（若演示企业账号缺失则绑定 `ent_006`），按 §2.2.1 补齐 `status='active'`、`source_note='user_created'`、`is_simulated=false` 等 `NOT NULL` 字段，按 §2.2.2 在同一事务内同步写入 `demand.tech_fields` 与 `demand_tag(is_primary=true, method='human')`，插入 `match_dispatch(pending)` 并入队在线抽取+匹配，返回 `200` `{ "demand_id": "...", "run_id": "..." }`。
 
+
+   - **S-19 Q1 契约增补（投递失败）：** 自由新建成果和需求接口的 HTTP `200` 响应 `data` 均增加必返 `dispatch_status: "submitted" | "retryable"`，与 `match_dispatch.dispatch_status` 的对应枚举值一致。`submitted` 表示成功投递；`retryable` 表示业务记录与 `match_dispatch` 已成功落库、但 Celery 投递失败，原 `run_id` 可通过 `POST /api/v1/pipeline-runs/{run_id}/retry` 恢复（成功返回 HTTP `202`）。此增补**仅适用** `/achievements/create` 与 `/demands/create`；存量绑定 `POST /achievements`、`POST /demands` 投递失败依旧返回 HTTP `503` 与统一错误信封。
+
 5. **`PUT /api/v1/achievements/{achievement_id}` 与 `PUT /api/v1/demands/{demand_id}`**：
    - 权限校验：仅允许 `publisher_user_id === current_user.user_id`（否则 `40301`；记录不存在返回 `40401`）。
    - 更新语义：**采用部分更新（Patch-like PUT）**，缺省未传字段保持数据库原值；字段白名单与对应 `/create` 允许的可编辑业务字段一致，严禁客户端覆写 `publisher_user_id`、`created_at`、`reviewed_by`、`reviewed_at`、`review_status`、`dataset_version`、`is_simulated` 或系统生成 ID。

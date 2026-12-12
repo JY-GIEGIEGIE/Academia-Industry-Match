@@ -321,6 +321,11 @@ S-19 DOI/PDF 导入接口返回**预填草案，不直接写入业务数据库�
 
 技术标签更新采用「先把旧主标签降级为 `is_primary=false`，再 `ON CONFLICT` 提升或插入新主标签」，不再删除旧标签记录；成果侧主标签写回 `review_status='pending'`（发布者不能靠编辑自审通过），需求侧沿用 `approved`。`trl` / `key_metrics` 的编辑同样先建 provenance `pipeline_run` 再 upsert `achievement_extraction`。**API 侧只保证失效标记与重新投递；Worker 读取最新 PostgreSQL 内容/embedding 并清 `is_stale` 由 S-18 的匹配任务负责。**
 
+
+**S-19 Q1 契约增补（仅自由新建）：** `POST /api/v1/achievements/create`、`POST /api/v1/demands/create` 成功落库后，均返回 HTTP `200`，`data` 固定包含业务 ID、`run_id` 及 `dispatch_status`（仅 `submitted` / `retryable`）。投递成功返回 `submitted`；若数据库已提交但 Celery 投递失败且状态已记录为 `retryable`，仍返回 HTTP `200` 和原 `run_id`。前端收到 `retryable` 时提示「匹配任务待重试」，并调用 `POST /api/v1/pipeline-runs/{run_id}/retry`；重试成功返回 HTTP `202`，`dispatch_status=submitted`。只有原 `match_dispatch` 为 `retryable` 且无 `pipeline_run` 记录时才可执行该重试。
+
+**兼容性说明：** 存量绑定发布 `POST /api/v1/achievements` 与 `POST /api/v1/demands` 仍在 Celery 投递失败时返回 HTTP `503` 及统一错误信封（`data: null`），**不**包含 `dispatch_status`。两种发布入口的失败响应有意不对称，避免改变 v0.1.2 契约。
+
 ### 4.3 标签与分类
 
 | 方法 | 路径 | 功能 |
