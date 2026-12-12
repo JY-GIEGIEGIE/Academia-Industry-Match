@@ -328,59 +328,191 @@ class DemandCreateResponse(BaseModel):
 
 
 class AchievementUpdateRequest(BaseModel):
+    """Editable achievement fields aligned with the create request."""
     model_config = ConfigDict(extra="forbid")
 
     title_original: str | None = Field(default=None, min_length=1)
     abstract_original: str | None = Field(default=None, min_length=30)
-    primary_tech_field: str | None = None
+    primary_tech_field: str | None = Field(default=None, min_length=1)
+    source: Literal["user_manual", "openalex", "user_pdf"] | None = None
+    source_id: str | None = Field(default=None, min_length=1)
+    doi: str | None = None
+    source_url: str | None = None
+    publication_year: int | None = Field(default=None, ge=1900, le=2100)
+    type: Literal["article", "review", "preprint", "patent", "other"] | None = None
+    language: Literal["en", "zh", "mixed", "unknown"] | None = None
+    trl: int | None = Field(default=None, ge=1, le=9)
+    application_scenarios: list[str] | None = None
+    cooperation_modes: list[str] | None = None
+    key_metrics: list[dict[str, Any]] | None = None
 
 
 class DemandUpdateRequest(BaseModel):
+    """Editable demand fields aligned with the create request."""
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = Field(default=None, min_length=1)
     pain_point: str | None = Field(default=None, min_length=1)
     expected_solution: str | None = Field(default=None, min_length=1)
     required_trl: int | None = Field(default=None, ge=1, le=9)
-    primary_tech_field: str | None = None
+    primary_tech_field: str | None = Field(default=None, min_length=1)
+    technical_metrics: list[TechnicalMetric] | None = None
     budget_range: str | None = None
     timeline: str | None = None
+    cooperation_modes: list[str] | None = None
+    application_scenarios: list[str] | None = None
+    region: Literal[
+        "yangtze_delta", "pearl_river_delta", "beijing_tianjin_hebei",
+        "chengdu_chongqing", "other", "any",
+    ] | None = None
+    valid_until: date | None = None
 
 
-# Only these fields affect matching with the current PUT schema.
+# Classification follows the matching input: substantive descriptions,
+# technical conditions and applications affect recommendations.
 ACHIEVEMENT_CORE_FIELDS = {
-    "title_original", "abstract_original", "primary_tech_field",
+    "title_original", "abstract_original", "primary_tech_field", "trl",
+    "application_scenarios", "key_metrics",
 }
 DEMAND_CORE_FIELDS = {
     "title", "pain_point", "expected_solution", "required_trl",
-    "primary_tech_field",
+    "primary_tech_field", "technical_metrics", "application_scenarios",
 }
+
+ACHIEVEMENT_METADATA_FIELDS = {
+    "source", "source_id", "doi", "source_url", "publication_year",
+    "type", "language",
+}
+DEMAND_JSON_FIELDS = {
+    "technical_metrics", "cooperation_modes", "application_scenarios",
+}
+DEMAND_NON_CORE_FIELDS = {"budget_range", "timeline", "cooperation_modes", "region", "valid_until"}
+
+
+def _json_value(value):
+    """Normalize JSONB values from PostgreSQL or TestClient fixtures."""
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except (ValueError, TypeError):
+            return value
+    return value
+
+
+def _validate_enum_list(dimension_name: str, values: list[str]) -> None:
+    dimension = next(
+        item for item in DIMENSIONS if item["dimension"] == dimension_name
+    )
+    allowed = {item["code"] for item in dimension["values"]}
+    if len(set(values)) != len(values) or any(v not in allowed for v in values):
+        raise HTTPException(status_code=422, detail=f"Invalid {dimension_name} codes")
+
+
+def _load_edit_related_values(db: Session, kind: str, object_id: str, changes: dict) -> dict:
+    """Read mutable fields stored outside the parent row under the edit lock."""
+    related = {}
+    if "primary_tech_field" in changes:
+        table, col = (("achievement_tag", "achievement_id") if kind == "achievement"
+                      else ("demand_tag", "demand_id"))
+        related["primary_tech_field"] = db.execute(text(f"""
+            SELECT code FROM {table}
+            WHERE {col} = :object_id AND dimension = 'tech_field'
+              AND is_primary = true
+        """), {"object_id": object_id}).scalar_one_or_none()
+    if kind == "achievement":
+        if "trl" in changes or "key_metrics" in changes:
+            row = db.execute(text("""
+                SELECT trl, key_metrics FROM achievement_extraction
+                WHERE achievement_id = :object_id
+            """), {"object_id": object_id}).mappings().first()
+            related["trl"] = row["trl"] if row else None
+            related["key_metrics"] = _json_value(row["key_metrics"]) if row else []
+        for field, dimension in (("application_scenarios", "application_scenario"),
+                                 ("cooperation_modes", "cooperation_mode")):
+            if field in changes:
+                rows = db.execute(text("""
+                    SELECT code FROM achievement_tag
+                    WHERE achievement_id = :object_id AND dimension = :dimension
+                """), {"object_id": object_id, "dimension": dimension}).scalars().all()
+                related[field] = sorted(rows)
+    return related
 
 
 def changed_edit_fields(db: Session, kind: str, object_id: str,
                         record: dict, changes: dict) -> dict:
-    """Compare submitted values with persisted values, including the primary tag."""
+    """Compare supplied values to DB values, including tags and extraction."""
+    related = _load_edit_related_values(db, kind, object_id, changes)
     changed = {}
     for key, value in changes.items():
-        if key == "primary_tech_field":
-            tag_table, id_column = (
-                ("achievement_tag", "achievement_id") if kind == "achievement"
-                else ("demand_tag", "demand_id")
-            )
-            old_value = db.execute(
-                text(f"""
-                    SELECT code FROM {tag_table}
-                    WHERE {id_column} = :object_id
-                      AND dimension = 'tech_field'
-                      AND is_primary = true
-                """),
-                {"object_id": object_id},
-            ).scalar_one_or_none()
-        else:
-            old_value = record.get(key)
-        if old_value != value:
+        previous = related[key] if key in related else record.get(key)
+        previous = _json_value(previous)
+        value = _json_value(value)
+        if key in {"application_scenarios", "cooperation_modes"}:
+            if sorted(previous or []) != sorted(value):
+                changed[key] = value
+        elif previous != value:
             changed[key] = value
     return changed
+
+
+def _replace_achievement_dimension(db: Session, achievement_id: str,
+                                   dimension: str, codes: list[str]):
+    """Replace explicit multi-valued user tags within the edit transaction."""
+    db.execute(text("""
+        DELETE FROM achievement_tag
+        WHERE achievement_id = :object_id AND dimension = :dimension
+    """), {"object_id": achievement_id, "dimension": dimension})
+    for code in codes:
+        db.execute(text("""
+            INSERT INTO achievement_tag (
+                tag_id, achievement_id, dimension, code, is_primary,
+                confidence, method, review_status
+            ) VALUES (
+                :tag_id, :object_id, :dimension, :code, false,
+                1.0, 'human', 'pending'
+            )
+        """), {"tag_id": f"tag_{uuid4().hex[:12]}", "object_id": achievement_id,
+               "dimension": dimension, "code": code})
+
+
+def _save_achievement_extraction(db: Session, achievement_id: str,
+                                 record: dict, changed: dict):
+    """Maintain FK provenance for manually edited TRL/metrics."""
+    if not {"trl", "key_metrics"}.intersection(changed):
+        return
+    extraction_run_id = f"run_{uuid4().hex}"
+    db.execute(text("""
+        INSERT INTO pipeline_run (
+            run_id, stage, started_at, finished_at, status,
+            input_count, output_count, config, dataset_version
+        ) VALUES (
+            :run_id, 'extract', now(), now(), 'success',
+            1, 1, CAST(:config AS jsonb), :dataset_version
+        )
+    """), {"run_id": extraction_run_id,
+           "config": json.dumps({"source": "manual_edit", "object_id": achievement_id}),
+           "dataset_version": record.get("dataset_version") or "v0.1.2"})
+    db.execute(text("""
+        INSERT INTO achievement_extraction (
+            extraction_id, achievement_id, trl, key_metrics, ip_status,
+            extraction_run_id, model, prompt_version, review_status
+        ) VALUES (
+            :extraction_id, :object_id, :trl, CAST(:key_metrics AS jsonb),
+            'unknown', :run_id, 'human', 'manual-edit-v1', 'pending'
+        )
+        ON CONFLICT (achievement_id) DO UPDATE SET
+            trl = EXCLUDED.trl,
+            key_metrics = EXCLUDED.key_metrics,
+            extraction_run_id = EXCLUDED.extraction_run_id,
+            model = 'human',
+            prompt_version = 'manual-edit-v1',
+            review_status = 'pending'
+    """), {"extraction_id": f"ext_{uuid4().hex[:12]}",
+           "object_id": achievement_id,
+           "trl": changed.get("trl", record.get("trl")),
+           "key_metrics": json.dumps(changed.get("key_metrics", record.get("key_metrics") or []), ensure_ascii=False),
+           "run_id": extraction_run_id})
+
 
 
 def validate_tech_field(code: str) -> None:
@@ -1560,6 +1692,10 @@ def update_achievement(
 
     if "primary_tech_field" in changes:
         validate_tech_field(changes["primary_tech_field"])
+    for key, dim in (("application_scenarios", "application_scenario"),
+                     ("cooperation_modes", "cooperation_mode")):
+        if key in changes:
+            _validate_enum_list(dim, changes[key])
 
     try:
         # 1. Lock and retrieve the original record
@@ -1569,7 +1705,13 @@ def update_achievement(
                        title_original,
                        abstract_original,
                        doi,
-                       source_id
+                       source_id,
+                       source,
+                       source_url,
+                       publication_year,
+                       type,
+                       language,
+                       dataset_version
                 FROM achievement
                 WHERE achievement_id = :achievement_id
                 FOR UPDATE
@@ -1611,8 +1753,8 @@ def update_achievement(
         content = "|".join([
             title.strip(),
             abstract.strip(),
-            record["doi"] or "",
-            record["source_id"] or "",
+            changes.get("doi", record.get("doi")) or "",
+            changes.get("source_id", record.get("source_id")) or "",
         ])
         content_hash = hashlib.sha256(
             content.encode("utf-8")
@@ -1634,6 +1776,30 @@ def update_achievement(
                 "abstract": abstract,
                 "content_hash": content_hash,
             },
+        )
+
+        # Apply metadata-only updates. SQL column names come from a fixed whitelist.
+        metadata_updates = {k: v for k, v in changed.items()
+                            if k in ACHIEVEMENT_METADATA_FIELDS}
+        if metadata_updates:
+            assignments = ", ".join(f"{key} = :{key}" for key in metadata_updates)
+            db.execute(text(
+                f"UPDATE achievement SET {assignments}, updated_at = now() "
+                "WHERE achievement_id = :achievement_id"
+            ), {"achievement_id": achievement_id, **metadata_updates})
+
+        for key, dim in (("application_scenarios", "application_scenario"),
+                         ("cooperation_modes", "cooperation_mode")):
+            if key in changed:
+                _replace_achievement_dimension(db, achievement_id, dim, changed[key])
+
+        # When TRL / metrics are changed, preserve extraction FK provenance.
+        extraction_previous = _load_edit_related_values(
+            db, "achievement", achievement_id,
+            {"trl": None, "key_metrics": None}
+        ) if {"trl", "key_metrics"}.intersection(changed) else {}
+        _save_achievement_extraction(
+            db, achievement_id, {**dict(record), **extraction_previous}, changed
         )
 
         # 4. Update primary technology field if requested
@@ -1715,6 +1881,10 @@ def update_demand(
 
     if "primary_tech_field" in changes:
         validate_tech_field(changes["primary_tech_field"])
+    for key, dim in (("application_scenarios", "application_scenario"),
+                     ("cooperation_modes", "cooperation_mode")):
+        if key in changes:
+            _validate_enum_list(dim, changes[key])
 
     try:
         # 1. Lock and retrieve original demand
@@ -1726,7 +1896,12 @@ def update_demand(
                        expected_solution,
                        required_trl,
                        budget_range,
-                       timeline
+                       timeline,
+                       technical_metrics,
+                       cooperation_modes,
+                       application_scenarios,
+                       region,
+                       valid_until
                 FROM demand
                 WHERE demand_id = :demand_id
                 FOR UPDATE
@@ -1800,15 +1975,23 @@ def update_demand(
             },
         )
 
-        # Persist allowed non-core fields, without invalidating matches.
-        non_core = {k: v for k, v in changed.items()
-                    if k in {"budget_range", "timeline"}}
-        if non_core:
-            assignments = ", ".join(f"{key} = :{key}" for key in non_core)
+        # Persist non-core metadata and JSONB inputs, plus changed core JSONB
+        # metrics/scenarios. Column names are from the fixed request schema.
+        secondary = {k: v for k, v in changed.items()
+                     if k in DEMAND_NON_CORE_FIELDS or k in DEMAND_JSON_FIELDS}
+        if secondary:
+            assignments = ", ".join(
+                f"{key} = CAST(:{key} AS jsonb)" if key in DEMAND_JSON_FIELDS
+                else f"{key} = :{key}" for key in secondary
+            )
+            values = {
+                k: json.dumps(v, ensure_ascii=False) if k in DEMAND_JSON_FIELDS
+                else v for k, v in secondary.items()
+            }
             db.execute(
                 text(f"UPDATE demand SET {assignments}, updated_at = now() "
                      "WHERE demand_id = :demand_id"),
-                {"demand_id": demand_id, **non_core},
+                {"demand_id": demand_id, **values},
             )
 
         # 4. Update primary technology field if requested

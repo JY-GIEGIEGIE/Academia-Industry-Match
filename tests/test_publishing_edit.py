@@ -1,3 +1,4 @@
+
 # ============================================================
 # S-19 成果与需求编辑接口测试
 #
@@ -604,3 +605,150 @@ def test_mixed_core_and_non_core_demand_edit_dispatches(
     assert len(find_sql(db, "INSERT INTO match_dispatch")) == 1
     db.commit.assert_called_once()
     dispatcher.assert_called_once_with(db, run_id)
+
+
+# -------- S-19 P1-2: editable fields aligned with /create --------
+
+@pytest.mark.parametrize(
+    "payload,expected_sql,expected_params,should_requeue",
+    [
+        ({"technical_metrics": [{"name": "Energy", "operator": ">=", "value": 10, "unit": "Wh"}]},
+         "technical_metrics = CAST(:technical_metrics AS jsonb)", "technical_metrics", True),
+        ({"application_scenarios": ["ev_power"]},
+         "application_scenarios = CAST(:application_scenarios AS jsonb)", "application_scenarios", True),
+        ({"cooperation_modes": ["joint_rd"]},
+         "cooperation_modes = CAST(:cooperation_modes AS jsonb)", "cooperation_modes", False),
+        ({"region": "other"}, "region = :region", "region", False),
+        ({"valid_until": "2027-03-01"}, "valid_until = :valid_until", "valid_until", False),
+    ],
+)
+def test_demand_extended_fields_persist_and_classify(
+    enterprise, db, edit_dispatch,
+    payload, expected_sql, expected_params, should_requeue,
+):
+    record = existing_record("demand", ENTERPRISE["user_id"])
+    record.update({
+        "technical_metrics": [], "application_scenarios": [],
+        "cooperation_modes": [], "region": "yangtze_delta",
+        "valid_until": "2027-01-01",
+    })
+    db.execute.return_value.mappings.return_value.first.return_value = record
+    dispatcher, _ = edit_dispatch
+
+    response = enterprise.put("/api/v1/demands/dem_test", json=payload)
+    assert response.status_code == 200, response.text
+    statements = [item for item in sql_calls(db) if expected_sql in item[0]]
+    assert len(statements) == 1
+    assert expected_params in statements[0][1]
+    if expected_params in {"technical_metrics", "application_scenarios", "cooperation_modes"}:
+        assert json.loads(statements[0][1][expected_params]) == payload[expected_params]
+    if should_requeue:
+        assert response.json()["data"]["run_id"]
+        assert len(find_sql(db, "UPDATE match_score")) == 1
+        dispatcher.assert_called_once()
+    else:
+        assert response.json()["data"]["run_id"] is None
+        assert not find_sql(db, "UPDATE match_score")
+        dispatcher.assert_not_called()
+    db.commit.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "payload,expected_dimension,should_requeue",
+    [
+        ({"application_scenarios": ["ev_power"]}, "application_scenario", True),
+        ({"cooperation_modes": ["joint_rd"]}, "cooperation_mode", False),
+    ],
+)
+def test_achievement_multi_tags_persist_and_classify(
+    researcher, db, edit_dispatch, payload, expected_dimension, should_requeue,
+):
+    record = existing_record("achievement", RESEARCHER["user_id"])
+    dispatcher, _ = edit_dispatch
+
+    def execute(query, params=None):
+        result = MagicMock()
+        if "SELECT code FROM achievement_tag" in str(query):
+            result.scalars.return_value.all.return_value = []
+        else:
+            result.mappings.return_value.first.return_value = record
+        return result
+    db.execute.side_effect = execute
+    response = researcher.put("/api/v1/achievements/ach_test", json=payload)
+    assert response.status_code == 200, response.text
+    inserts = find_sql(db, "INSERT INTO achievement_tag")
+    assert len(inserts) == 1
+    assert inserts[0][1]["dimension"] == expected_dimension
+    assert inserts[0][1]["code"] == next(iter(payload.values()))[0]
+    assert bool(response.json()["data"]["run_id"]) == should_requeue
+    if should_requeue:
+        dispatcher.assert_called_once()
+    else:
+        dispatcher.assert_not_called()
+    db.commit.assert_called_once()
+
+
+@pytest.mark.parametrize("field,value", [
+    ("trl", 6),
+    ("key_metrics", [{"name": "cycle_life", "value": 3000}]),
+])
+def test_achievement_extraction_fields_persist_with_provenance(
+    researcher, db, edit_dispatch, field, value,
+):
+    record = existing_record("achievement", RESEARCHER["user_id"])
+    dispatcher, _ = edit_dispatch
+    def execute(query, params=None):
+        result = MagicMock()
+        if "FROM achievement_extraction" in str(query):
+            result.mappings.return_value.first.return_value = None
+        else:
+            result.mappings.return_value.first.return_value = record
+        return result
+    db.execute.side_effect = execute
+    response = researcher.put(
+        "/api/v1/achievements/ach_test", json={field: value}
+    )
+    assert response.status_code == 200, response.text
+    provenance = find_sql(db, "INSERT INTO pipeline_run")
+    extraction = find_sql(db, "INSERT INTO achievement_extraction")
+    assert len(provenance) == 1
+    assert len(extraction) == 1
+    assert "ON CONFLICT (achievement_id) DO UPDATE" in extraction[0][0]
+    assert extraction[0][1]["run_id"] == provenance[0][1]["run_id"]
+    if field == "trl":
+        assert extraction[0][1]["trl"] == value
+    else:
+        assert json.loads(extraction[0][1]["key_metrics"]) == value
+    assert len(find_sql(db, "UPDATE match_score")) == 1
+    db.commit.assert_called_once()
+    dispatcher.assert_called_once()
+
+
+def test_achievement_metadata_edit_does_not_dispatch(researcher, db, edit_dispatch):
+    record = existing_record("achievement", RESEARCHER["user_id"])
+    record["publication_year"] = 2025
+    db.execute.return_value.mappings.return_value.first.return_value = record
+    dispatcher, _ = edit_dispatch
+    response = researcher.put(
+        "/api/v1/achievements/ach_test", json={"publication_year": 2026}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["run_id"] is None
+    assert len(find_sql(db, "publication_year = :publication_year")) == 1
+    assert not find_sql(db, "UPDATE match_score")
+    dispatcher.assert_not_called()
+
+
+@pytest.mark.parametrize("kind,path,user", [
+    ("achievement", "/api/v1/achievements/ach_test", RESEARCHER),
+    ("demand", "/api/v1/demands/dem_test", ENTERPRISE),
+])
+def test_extended_invalid_enum_is_rejected(
+    client, login_as, db, edit_dispatch, kind, path, user,
+):
+    login_as(user)
+    dispatcher, _ = edit_dispatch
+    response = client.put(path, json={"application_scenarios": ["not_a_code"]})
+    assert response.status_code == 422
+    db.execute.assert_not_called()
+    dispatcher.assert_not_called()
