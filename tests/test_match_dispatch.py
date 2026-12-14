@@ -6,7 +6,7 @@
 # 2. 验证成果与需求任务的正确 Celery 路由
 # 3. 验证 run_id 复用与提交成功状态更新
 # 4. 验证 Broker 异常时返回 HTTP 503 并记录 retryable
-# 5. 验证重复认领 HTTP 409 与数据库异常回滚
+# 5. 验证重复认领 HTTP 409 与数据库异常回滚（不验证 Worker 重算）
 #
 # 测试方式：pytest + MagicMock + patch（不启动真实 Worker）
 # 测试文件：tests/test_match_dispatch.py

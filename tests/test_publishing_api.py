@@ -3,7 +3,7 @@
 
 # 功能说明：
 # 1. 验证科研成果与企业需求发布及 dispatch 创建
-# 2. 验证不存在记录、重复发布和不允许文本编辑
+# 2. 验证存量绑定发布的不存在记录、重复发布与 updates 限制
 # 3. 验证发布过程异常时调用事务回滚
 # 4. 验证异步匹配任务提交与 Broker 故障响应
 # 5. 验证错误角色不会修改数据库
@@ -224,3 +224,35 @@ def test_wrong_role_does_not_write_db(researcher, db):
 
     assert response.status_code == 403
     db.execute.assert_not_called()
+
+
+# ---------- S-19 Q1: v0.1.2 legacy binding endpoints stay unchanged ----------
+
+@pytest.mark.parametrize("endpoint,role,record_id", [
+    ("/api/v1/achievements", "researcher", "ach_001"),
+    ("/api/v1/demands", "enterprise", "dem_001"),
+])
+def test_s19_legacy_both_publish_endpoints_keep_http_503(
+    client, login_as, db, endpoint, role, record_id
+):
+    login_as({
+        "user_id": f"test_{role}",
+        "username": "test",
+        "role": role,
+        "display_name": "Test",
+    })
+    db.execute.side_effect = [
+        MagicMock(scalar_one_or_none=lambda: record_id),
+        MagicMock(),
+    ]
+    field = "achievement_id" if role == "researcher" else "demand_id"
+    with patch(
+        "backend.routers.publishing.submit_matching_job",
+        side_effect=HTTPException(status_code=503, detail="Broker unavailable"),
+    ):
+        response = client.post(endpoint, json={field: record_id, "updates": {}})
+
+    assert response.status_code == 503, response.text
+    assert response.json()["data"] is None
+    assert "dispatch_status" not in response.json()
+    db.commit.assert_called_once()

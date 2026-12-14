@@ -1,25 +1,30 @@
 # ============================================================
-# 用户认证与角色权限管理
+# 用户认证、资料管理与角色权限 API（v0.3.0 / S-19）
 #
 # 功能说明：
-# 1. 提供用户登录及当前用户信息查询接口
-# 2. 使用 PBKDF2-SHA256 校验数据库中的密码哈希
-# 3. 登录成功后签发有效期为 2 小时的 JWT
-# 4. 使用 Bearer Token 验证用户身份
-# 5. 支持 researcher / enterprise 两种用户角色
-# 6. 提供角色权限依赖，供发布及合作接口复用
-# 7. 统一认证成功响应及 401 / 403 错误结构
+# 1. 支持登录、JWT 签发与当前用户查询；Token 有效期为 2 小时
+# 2. 使用 PBKDF2-SHA256 验证及存储密码哈希
+# 3. 支持 researcher / enterprise 自助注册，企业注册关联 enterprise 档案
+# 4. 支持 GET/PATCH /auth/profile 查询和编辑允许修改的个人资料
+# 5. 支持 POST /auth/password 验证旧密码并更新密码
+# 6. 通过 Bearer Token 认证与 researcher / enterprise / admin 角色校验控制访问
+# 7. 公开注册禁止 admin 角色；保留统一成功和错误响应结构
 #
-# 数据来源：app_user
+# 数据来源：app_user、enterprise
 # 接口：
-#   POST /api/v1/auth/login
-#   GET /api/v1/auth/me
+#   POST  /api/v1/auth/login
+#   GET   /api/v1/auth/me
+#   POST  /api/v1/auth/register
+#   GET   /api/v1/auth/profile
+#   PATCH /api/v1/auth/profile
+#   POST  /api/v1/auth/password
 # ============================================================
 
 import hashlib
 import hmac
 import os
 from datetime import datetime, timedelta, timezone
+from uuid import uuid4
 
 import jwt
 from dotenv import load_dotenv
@@ -31,10 +36,12 @@ from pydantic import (
     EmailStr,
     field_validator,
     model_validator,
+    ConfigDict,
 )
 from typing import Literal, Self
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+from sqlalchemy.exc import IntegrityError
 
 from backend.database import get_db
 
@@ -95,6 +102,7 @@ AUTH_401_RESPONSE = {
     },
 }
 
+
 AUTH_403_RESPONSE = {
     "model": ErrorResponse,
     "description": "Authenticated user lacks permission",
@@ -115,8 +123,44 @@ class LoginRequest(BaseModel):
     password: str
 
 
+class ProfileUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
 
-# ---------- S-19: Registration validation ----------
+    display_name: str | None = None
+    organization: str | None = None
+    contact_email: EmailStr | None = None
+    contact_phone: str | None = Field(
+        default=None,
+        min_length=6,
+        max_length=32,
+    )
+
+    @field_validator(
+        "display_name",
+        "organization",
+        mode="before",
+    )
+    @classmethod
+    def validate_required_text(cls, value):
+        if value is None:
+            return value
+        if isinstance(value, str):
+            value = value.strip()
+            if not value:
+                raise ValueError("Field cannot be blank")
+        return value
+
+    @field_validator(
+        "contact_email",
+        "contact_phone",
+        mode="before",
+    )
+    @classmethod
+    def normalize_contact(cls, value):
+        if isinstance(value, str):
+            return value.strip() or None
+        return value
+
 
 Industry = Literal[
     "battery_manufacturing",
@@ -211,6 +255,57 @@ class RegisterResponse(BaseModel):
     data: RegisterData
 
 
+class ProfileData(BaseModel):
+    user_id: str
+    username: str
+    role: Literal["researcher", "enterprise", "admin"]
+    display_name: str
+    organization: str
+    enterprise_id: str | None
+    contact_email: str | None
+    contact_phone: str | None
+    is_demo: bool
+
+
+class ProfileResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: ProfileData
+
+
+class PasswordChangeRequest(BaseModel):
+    current_password: str
+    new_password: str = Field(
+        min_length=6,
+        max_length=64,
+    )
+
+
+class PasswordChangeResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: None = None
+
+
+def hash_password(password: str) -> str:
+    """Hash a password using the existing S-12 PBKDF2 format."""
+
+    iterations = 260000
+    salt = os.urandom(16)
+
+    digest = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        salt,
+        iterations,
+    )
+
+    return (
+        f"pbkdf2_sha256${iterations}$"
+        f"{salt.hex()}${digest.hex()}"
+    )
+
+
 def verify_password(password: str, stored_hash: str) -> bool:
     """Verify S-12's PBKDF2-SHA256 password format."""
     try:
@@ -292,6 +387,26 @@ def require_role(role: str):
     return check_role
 
 
+def get_user_profile(db: Session, user_id: str):
+    return db.execute(
+        text("""
+            SELECT
+                user_id,
+                username,
+                role,
+                display_name,
+                organization,
+                enterprise_id,
+                contact_email,
+                contact_phone,
+                is_demo
+            FROM app_user
+            WHERE user_id = :user_id
+        """),
+        {"user_id": user_id},
+    ).mappings().first()
+
+
 @router.post(
     "/login",
     response_model=LoginResponse,
@@ -364,14 +479,327 @@ def me(user: dict = Depends(get_current_user)):
         },
     },
 )
-def register(request: RegisterRequest):
-    """
-    Register a new researcher or enterprise user.
+def register(
+    request: RegisterRequest,
+    db: Session = Depends(get_db),
+):
+    """Register a researcher or enterprise user."""
 
-    S-19 initial API skeleton.
-    Database persistence and token issuance are not yet implemented.
-    """
-    raise HTTPException(
-        status_code=503,
-        detail="Registration not yet available",
-    )
+    # 1. Check username availability
+    existing = db.execute(
+        text("""
+            SELECT 1
+            FROM app_user
+            WHERE username = :username
+        """),
+        {"username": request.username},
+    ).first()
+
+    if existing is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="Username already exists",
+        )
+
+    # 2. Prepare new identifiers
+    user_id = f"user_{uuid4().hex[:12]}"
+    enterprise_id = None
+
+    # 3. Hash password before writing anything
+    password_hash = hash_password(request.password)
+
+    try:
+        # 4. Enterprise users need a linked enterprise record
+        if request.role == "enterprise":
+            enterprise_id = f"ent_{uuid4().hex[:12]}"
+
+            db.execute(
+                text("""
+                    INSERT INTO enterprise (
+                        enterprise_id,
+                        display_name,
+                        industry,
+                        size,
+                        region,
+                        main_business,
+                        is_simulated,
+                        source_note
+                    )
+                    VALUES (
+                        :enterprise_id,
+                        :display_name,
+                        :industry,
+                        'small',
+                        :region,
+                        :main_business,
+                        false,
+                        'user_registered'
+                    )
+                """),
+                {
+                    "enterprise_id": enterprise_id,
+                    "display_name": request.organization,
+                    "industry": request.industry or "other",
+                    "region": request.region or "other",
+                    "main_business": request.organization,
+                },
+            )
+
+        # 5. Insert user and enterprise association
+        db.execute(
+            text("""
+                INSERT INTO app_user (
+                    user_id,
+                    username,
+                    password_hash,
+                    role,
+                    display_name,
+                    organization,
+                    enterprise_id,
+                    contact_email,
+                    contact_phone,
+                    is_demo
+                )
+                VALUES (
+                    :user_id,
+                    :username,
+                    :password_hash,
+                    :role,
+                    :display_name,
+                    :organization,
+                    :enterprise_id,
+                    :contact_email,
+                    :contact_phone,
+                    false
+                )
+            """),
+            {
+                "user_id": user_id,
+                "username": request.username,
+                "password_hash": password_hash,
+                "role": request.role,
+                "display_name": request.display_name,
+                "organization": request.organization,
+                "enterprise_id": enterprise_id,
+                "contact_email": (
+                    str(request.contact_email)
+                    if request.contact_email is not None
+                    else None
+                ),
+                "contact_phone": request.contact_phone,
+            },
+        )
+
+        # 6. Commit both inserts together
+        db.commit()
+
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail="Registration conflict",
+        )
+
+    except Exception:
+        db.rollback()
+        raise
+
+    # 7. Issue token after successful commit
+    token = create_access_token(user_id)
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "token": token,
+            "user": {
+                "user_id": user_id,
+                "username": request.username,
+                "role": request.role,
+                "display_name": request.display_name,
+                "organization": request.organization,
+                "is_demo": False,
+            },
+        },
+    }
+
+
+@router.get(
+    "/profile",
+    response_model=ProfileResponse,
+    responses={401: AUTH_401_RESPONSE},
+)
+def get_profile(
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    profile = get_user_profile(db, user["user_id"])
+
+    if profile is None:
+        raise HTTPException(
+            status_code=404,
+            detail="User not found",
+        )
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": dict(profile),
+    }
+
+
+@router.patch(
+    "/profile",
+    response_model=ProfileResponse,
+    responses={401: AUTH_401_RESPONSE},
+)
+def update_profile(
+    request: ProfileUpdateRequest,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    user_id = user["user_id"]
+
+    updates = request.model_dump(exclude_unset=True)
+
+    # Convert EmailStr values to ordinary strings if present.
+    if updates.get("contact_email") is not None:
+        updates["contact_email"] = str(updates["contact_email"])
+
+    try:
+        # Lock the current user's row to avoid concurrent contact
+        # updates bypassing the at-least-one-contact rule.
+        current = db.execute(
+            text("""
+                SELECT contact_email, contact_phone
+                FROM app_user
+                WHERE user_id = :user_id
+                FOR UPDATE
+            """),
+            {"user_id": user_id},
+        ).mappings().first()
+
+        if current is None:
+            raise HTTPException(
+                status_code=404,
+                detail="User not found",
+            )
+
+        email = updates.get(
+            "contact_email", current["contact_email"]
+        )
+        phone = updates.get(
+            "contact_phone", current["contact_phone"]
+        )
+
+        if not email and not phone:
+            raise HTTPException(
+                status_code=422,
+                detail="At least one contact method is required",
+            )
+
+        if updates:
+            allowed_fields = {
+                "display_name",
+                "organization",
+                "contact_email",
+                "contact_phone",
+            }
+
+            # Field names are selected only from a fixed whitelist.
+            assignments = ", ".join(
+                f"{field} = :{field}"
+                for field in updates
+                if field in allowed_fields
+            )
+
+            db.execute(
+                text(f"""
+                    UPDATE app_user
+                    SET {assignments}
+                    WHERE user_id = :user_id
+                """),
+                {"user_id": user_id, **updates},
+            )
+
+        profile = get_user_profile(db, user_id)
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": dict(profile),
+    }
+
+
+@router.post(
+    "/password",
+    response_model=PasswordChangeResponse,
+    responses={401: AUTH_401_RESPONSE},
+)
+def change_password(
+    request: PasswordChangeRequest,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    try:
+        stored = db.execute(
+            text("""
+                SELECT password_hash
+                FROM app_user
+                WHERE user_id = :user_id
+                FOR UPDATE
+            """),
+            {"user_id": user["user_id"]},
+        ).mappings().first()
+
+        if stored is None:
+            raise HTTPException(
+                status_code=401,
+                detail="Invalid credentials",
+            )
+
+        if not verify_password(
+            request.current_password,
+            stored["password_hash"],
+        ):
+            raise HTTPException(
+                status_code=400,
+                detail="Incorrect current password",
+            )
+
+        if request.current_password == request.new_password:
+            raise HTTPException(
+                status_code=422,
+                detail="New password must be different",
+            )
+
+        new_hash = hash_password(request.new_password)
+
+        db.execute(
+            text("""
+                UPDATE app_user
+                SET password_hash = :password_hash
+                WHERE user_id = :user_id
+            """),
+            {
+                "password_hash": new_hash,
+                "user_id": user["user_id"],
+            },
+        )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": None,
+    }
