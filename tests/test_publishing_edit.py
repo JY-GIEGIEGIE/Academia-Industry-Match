@@ -790,3 +790,110 @@ def test_primary_tag_update_keeps_existing_tag_history():
         assert "evidence" not in calls[1][0].split("DO UPDATE")[1]
         assert "model" not in calls[1][0].split("DO UPDATE")[1]
         assert calls[1][1]["review_status"] == status
+
+
+def test_invalidate_and_enqueue_reuses_shared_dispatch_helper():
+    """The stale-match update and insert must use the shared helper."""
+    from unittest.mock import MagicMock, patch
+    from backend.routers import publishing
+
+    db = MagicMock()
+    with patch.object(publishing, "insert_match_dispatch") as insert:
+        run_id = publishing.invalidate_and_enqueue(
+            db, "achievement", "ach_test", "user_research_demo"
+        )
+
+    assert run_id.startswith("run_")
+    insert.assert_called_once_with(
+        db, run_id, "achievement", "ach_test", "user_research_demo"
+    )
+    statements = [str(x.args[0]) for x in db.execute.call_args_list]
+    assert len(statements) == 1
+    assert "UPDATE match_score" in statements[0]
+
+
+def test_shared_content_hash_matches_creation_normalization():
+    import hashlib
+    from backend.routers.publishing import content_hash
+
+    assert content_hash(" First ", " Second ", None) == hashlib.sha256(
+        b"First|Second|"
+    ).hexdigest()
+
+
+# -------- S-19 metadata consistency: DOI + merged abstract --------
+
+def test_achievement_edit_validates_merged_legacy_abstract(researcher, db, edit_dispatch):
+    record = existing_record("achievement", RESEARCHER["user_id"])
+    record["abstract_original"] = "short old abstract"
+    db.execute.return_value.mappings.return_value.first.return_value = record
+    dispatcher, _ = edit_dispatch
+    response = researcher.put(
+        "/api/v1/achievements/ach_test", json={"publication_year": 2026}
+    )
+    assert response.status_code == 422, response.text
+    assert response.json()["code"] == 42201
+    assert not find_sql(db, "UPDATE achievement")
+    assert not find_sql(db, "INSERT INTO match_dispatch")
+    dispatcher.assert_not_called()
+
+
+@pytest.mark.parametrize("doi", ["not-a-doi", "https://doi.org/bad", "", "10.12/too-short"])
+def test_achievement_edit_rejects_invalid_doi_before_db(researcher, db, doi):
+    response = researcher.put(
+        "/api/v1/achievements/ach_test", json={"doi": doi}
+    )
+    assert response.status_code == 422, response.text
+    db.execute.assert_not_called()
+
+
+def test_achievement_edit_normalizes_doi_in_hash_and_metadata(researcher, db, edit_dispatch):
+    record = existing_record("achievement", RESEARCHER["user_id"])
+    record["doi"] = "10.1000/original"
+    db.execute.return_value.mappings.return_value.first.return_value = record
+    dispatcher, _ = edit_dispatch
+    response = researcher.put(
+        "/api/v1/achievements/ach_test",
+        json={"doi": "https://doi.org/10.1000%2Fupdated"},
+    )
+    assert response.status_code == 200, response.text
+    metadata = find_sql(db, "doi = :doi")
+    assert len(metadata) == 1
+    assert metadata[0][1]["doi"] == "10.1000/updated"
+    update = find_sql(db, "UPDATE achievement\n")
+    assert len(update) == 1
+    assert update[0][1]["content_hash"] == hashlib.sha256(
+        (record["title_original"] + "|" + record["abstract_original"] +
+         "|10.1000/updated|" + record["source_id"]).encode("utf-8")
+    ).hexdigest()
+    assert response.json()["data"]["run_id"] is None
+    dispatcher.assert_not_called()
+
+
+def test_achievement_edit_normalized_equivalent_doi_is_noop(researcher, db, edit_dispatch):
+    record = existing_record("achievement", RESEARCHER["user_id"])
+    db.execute.return_value.mappings.return_value.first.return_value = record
+    dispatcher, _ = edit_dispatch
+    response = researcher.put(
+        "/api/v1/achievements/ach_test",
+        json={"doi": "https://doi.org/10.1000/original"},
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["data"]["run_id"] is None
+    assert not find_sql(db, "UPDATE achievement")
+    assert not find_sql(db, "INSERT INTO match_dispatch")
+    dispatcher.assert_not_called()
+
+
+def test_achievement_edit_openalex_requires_valid_source_id(researcher, db, edit_dispatch):
+    record = existing_record("achievement", RESEARCHER["user_id"])
+    record["source"] = "user_manual"
+    record["source_id"] = "manual_old"
+    db.execute.return_value.mappings.return_value.first.return_value = record
+    dispatcher, _ = edit_dispatch
+    response = researcher.put(
+        "/api/v1/achievements/ach_test", json={"source": "openalex"}
+    )
+    assert response.status_code == 422, response.text
+    assert not find_sql(db, "UPDATE achievement")
+    dispatcher.assert_not_called()

@@ -313,6 +313,9 @@ S-19 注册请求包含 `username`、`password`、`role`、`display_name`、`org
 
 S-19 DOI/PDF 导入接口返回**预填草案，不直接写入业务数据库、不触发匹配**。DOI 接口支持常见 DOI 格式规范化、OpenAlex 查询与摘要重建；无效 DOI 返回 422，记录不存在返回 404，上游服务错误返回 502。PDF 接口采用 `multipart/form-data` 的 `file` 字段，限制 **10 MiB（10 × 1024 × 1024 字节）**，检查 MIME、文件名、PDF 文件头及可提取文本；仅提取前 3 页，随后通过现有 DashScope 客户端生成标题、摘要及可选技术领域、TRL、技术指标建议。非 PDF 返回 415，超限返回 413，空文件/损坏/加密/可提取文本不足返回 422，上游 LLM 失败返回 502。实际调用需配置 `.env` 中的 `DASHSCOPE_API_KEY`，自动化测试使用 Mock 避免消耗 API 调用额度。
 
+OpenAlex DOI 导入支持通过 `OPENALEX_MAILTO` 配置联系邮箱（可选）。请求包含 mailto 查询参数及 User-Agent 联系信息。对于上游 HTTP 429/503、连接超时及临时连接故障，最多尝试 3 次（首次请求及 2 次重试），重试间隔采用有限指数退避。无效 DOI 不发送上游请求；HTTP 404 及其他非临时 HTTP 错误不重试。现有 API 错误语义保持不变：无效 DOI 返回 422、记录不存在返回 404、上游请求最终失败返回 502。自动化测试通过 Mock 验证重试次数、错误处理及配置行为，不调用真实 OpenAlex API。
+
+
 自由新建 `/achievements/create` 与 `/demands/create` 和原有 `POST /achievements`、`POST /demands`（存量绑定发布）为**不同入口**：新建接口验证 JWT/角色、写入业务记录和主技术标签、创建 `match_dispatch`，事务提交后投递 Celery，并返回业务 ID 与 `run_id`。可选字段都会落库：`application_scenarios` / `cooperation_modes` 先做枚举与去重校验，再以 `method='human'`、`review_status='pending'` 写入 `achievement_tag`；`trl` / `key_metrics` 写入 `achievement_extraction`，并在同一事务内先插一条 `stage='extract'` 的 provenance `pipeline_run` 满足 `extraction_run_id` 外键。
 
 本人编辑 PUT 接口的字段白名单与 `/create` 对齐：成果可编辑 `title_original`、`abstract_original`、`primary_tech_field`、`source`、`source_id`、`doi`、`source_url`、`publication_year`、`type`、`language`、`trl`、`application_scenarios`、`cooperation_modes`、`key_metrics`；需求可编辑 `title`、`pain_point`、`expected_solution`、`required_trl`、`primary_tech_field`、`technical_metrics`、`budget_range`、`timeline`、`cooperation_modes`、`application_scenarios`、`region`、`valid_until`。
