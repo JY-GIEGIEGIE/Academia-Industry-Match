@@ -11,6 +11,7 @@ import {
   importedFields,
   pdfError,
   validateEditor,
+  submitEdit,
 } from '../utils/publication'
 import { fixtures } from '../mock/api'
 import { usePipelineRun } from '../composables/usePipelineRun'
@@ -32,7 +33,7 @@ function client(data: unknown = null, status = 200) {
       body: options?.body,
     }
   }
-  return { api, request }
+  return { api, request, fetch }
 }
 
 describe('v0.3.0 account and publication', () => {
@@ -101,6 +102,8 @@ describe('v0.3.0 account and publication', () => {
     expect(input).toMatchObject({ primary_tech_field: 'electrolyte', trl: 4, source: 'user_pdf' })
     expect(input).not.toHaveProperty('raw_excerpt')
     const form = editable(fixtures.achievements[0])
+    form.doi = '  '
+    expect(achievementBody(form).doi).toBeUndefined()
     form.description = '短'.repeat(29)
     expect(validateEditor(form, true)).toContain('30')
     form.description += '字'
@@ -108,13 +111,51 @@ describe('v0.3.0 account and publication', () => {
     expect(achievementBody(form)).not.toHaveProperty('publisher_user_id')
     expect(achievementBody(form)).not.toHaveProperty('review_status')
   })
+  it('skips PUT for unchanged achievements and demands', async () => {
+    const { api, fetch } = client()
+    for (const record of [fixtures.achievements[0], fixtures.demands[0]]) {
+      const form = editable(record)
+      form.title += ' '
+      expect(await submitEdit(api, record, form)).toContain('未检测到修改')
+    }
+    expect(fetch).not.toHaveBeenCalled()
+  })
+  it('blocks clearing stored fields even alongside valid edits', async () => {
+    const { api, fetch } = client()
+    const a = { ...fixtures.achievements[0], trl: 4, doi: '10.1234/example' }
+    const d = { ...fixtures.demands[0], budget_range: '面议', timeline: '3 周' }
+    expect(await submitEdit(api, a, { ...editable(a), title: '新标题', trl: null })).toContain(
+      'TRL',
+    )
+    expect(await submitEdit(api, a, { ...editable(a), doi: '  ' })).toContain('DOI')
+    expect(await submitEdit(api, d, { ...editable(d), budget: '' })).toContain('预算范围')
+    expect(await submitEdit(api, d, { ...editable(d), timeline: ' ' })).toContain('项目周期')
+    expect(fetch).not.toHaveBeenCalled()
+  })
+  it('offers immediate retry and polls the original run only after redispatch', async () => {
+    const fetcher = vi.fn(),
+      retryer = vi.fn()
+    const tracker = usePipelineRun({ fetcher, retryer })
+    tracker.start('run-1', true)
+    expect(tracker.canRetry.value).toBe(true)
+    expect(tracker.message.value).toContain('待重试')
+    expect(fetcher).not.toHaveBeenCalled()
+    fetcher.mockResolvedValue({ status: 'success' })
+    await tracker.retry()
+    expect(retryer).toHaveBeenCalledWith('run-1')
+    expect(fetcher).toHaveBeenCalledWith('run-1')
+    expect(tracker.canRetry.value).toBe(false)
+    tracker.stop()
+  })
   it('uses patch-like PUT and accepts no recomputation for timeline-only edits', async () => {
     const { api, request } = client({ demand_id: 'd/1', run_id: null })
-    const form = editable(fixtures.demands[0])
+    const record = { ...fixtures.demands[0], demand_id: 'd/1', timeline: '1 周' }
+    const form = editable(record)
     const before = demandBody(form)
     expect(changes(before, demandBody(form))).toEqual({})
     form.timeline = '2 周'
-    const result = await api.updateDemand('d/1', changes(before, demandBody(form)))
+    const result = await submitEdit(api, record, form)
+    if (typeof result === 'string') throw new Error(result)
     expect(request()).toMatchObject({
       url: '/api/v1/demands/d%2F1',
       method: 'PUT',

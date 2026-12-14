@@ -24,11 +24,11 @@ export function usePipelineRun({
   const message = ref('')
   const retrying = ref(false)
   const retryMessage = ref('')
-  const dispatchNotFound = ref(false)
+  const retryAvailable = ref(false)
   const runId = ref<string>()
   const runInfo = ref<PipelineRun>()
   const canRetry = computed(() =>
-    Boolean(runId.value && phase.value === 'unavailable' && dispatchNotFound.value),
+    Boolean(runId.value && phase.value === 'unavailable' && retryAvailable.value),
   )
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   let deadlineTimer: ReturnType<typeof setTimeout> | undefined
@@ -61,14 +61,14 @@ export function usePipelineRun({
       const run = await fetcher(id)
       if (request !== revision) return
       runInfo.value = run
-      dispatchNotFound.value = false
+      retryAvailable.value = false
       phase.value = run.status === 'running' && !automatic ? 'paused' : run.status
       message.value = ''
       if (run.status === 'success' || run.status === 'partial') finished = run.status
     } catch (error) {
       if (request !== revision) return
       const notFound = error instanceof ApiError && error.httpStatus === 404
-      dispatchNotFound.value = notFound
+      retryAvailable.value = notFound
       phase.value =
         notFound && automatic && Date.now() - startedAt < 10000 ? 'queued' : 'unavailable'
       message.value = notFound
@@ -86,13 +86,19 @@ export function usePipelineRun({
     }
   }
 
-  function start(id: string) {
+  function start(id: string, retryable = false) {
     stop()
     runId.value = id
+    if (retryable) {
+      phase.value = 'unavailable'
+      retryAvailable.value = true
+      message.value = '匹配任务待重试，请重新投递匹配任务。'
+      return
+    }
     startedAt = Date.now()
     phase.value = 'queued'
     message.value = ''
-    dispatchNotFound.value = false
+    retryAvailable.value = false
     deadlineTimer = setTimeout(() => {
       revision++
       clearTimers()

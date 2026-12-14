@@ -79,7 +79,9 @@ const publishBusy = ref(false)
 const publishError = ref('')
 const previewPanel = ref<HTMLElement>()
 const trackersPanel = ref<HTMLElement>()
-const runs = ref<{ id: string; objectId: string; title: string; view: Perspective }[]>([])
+const runs = ref<
+  { id: string; objectId: string; title: string; view: Perspective; retryable?: boolean }[]
+>([])
 const tab = ref(apiMode === 'http' ? 'new' : 'pool')
 const editRecord = ref<Achievement | Demand>()
 const editorBusy = ref(false)
@@ -90,11 +92,15 @@ function edit(record: Achievement | Demand) {
   tab.value = 'edit'
   window.scrollTo({ top: 0 })
 }
-async function saved(id: string, title: string, run: string | null) {
+async function saved(id: string, title: string, run: string | null, retryable: boolean) {
   if (!active) return
   refreshCatalog(view.value)
-  savedNotice.value = run ? '已保存，正在匹配。' : '修改已保存，无需重新匹配。'
-  if (run) runs.value.unshift({ id: run, objectId: id, title, view: view.value })
+  savedNotice.value = retryable
+    ? '已保存。'
+    : run
+      ? '已保存，正在匹配。'
+      : '修改已保存，无需重新匹配。'
+  if (run) runs.value.unshift({ id: run, retryable, objectId: id, title, view: view.value })
   editRecord.value = undefined
   tab.value = 'mine'
   field.value = keyword.value = search.value = ''
@@ -363,6 +369,7 @@ function cancelEdit() {
         v-for="run in runs"
         :key="run.id"
         :run-id="run.id"
+        :retryable="run.retryable"
         :object-id="run.objectId"
         :title="run.title"
         @finished="refreshCatalog(run.view)"

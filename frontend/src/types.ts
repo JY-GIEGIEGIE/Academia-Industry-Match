@@ -170,10 +170,12 @@ export interface PublishDemandRequest {
   updates: Record<string, never>
 }
 export interface PublishAchievementResult {
+  dispatch_status?: 'submitted' | 'retryable'
   achievement_id: string
   run_id: string
 }
 export interface PublishDemandResult {
+  dispatch_status?: 'submitted' | 'retryable'
   demand_id: string
   run_id: string
 }

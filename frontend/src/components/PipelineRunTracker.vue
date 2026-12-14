@@ -6,6 +6,7 @@ import { recommendationsRoute } from '../utils/recommendationsRoute'
 
 const props = defineProps<{
   runId: string
+  retryable?: boolean
   objectId: string
   title: string
 }>()
@@ -33,7 +34,11 @@ const {
 } = usePipelineRun({
   onFinished: () => emit('finished'),
 })
-watch(() => props.runId, start, { immediate: true })
+watch(
+  () => props.runId,
+  (id) => start(id, props.retryable),
+  { immediate: true },
+)
 const recommendations = computed(() => {
   const route = recommendationsRoute(auth.isResearcher ? 'researcher' : 'enterprise')
   return { ...route, query: { ...route.query, object: props.objectId } }

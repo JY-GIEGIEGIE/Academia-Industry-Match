@@ -5,7 +5,7 @@ import { apiMessage } from '../api/message'
 import type { Achievement, Demand, Taxonomy, AchievementInput } from '../types'
 import {
   achievementBody,
-  changes,
+  submitEdit,
   demandBody,
   editable,
   importedFields,
@@ -19,11 +19,10 @@ const props = defineProps<{
   taxonomy: Taxonomy
 }>()
 const emit = defineEmits<{
-  saved: [id: string, title: string, run: string | null]
+  saved: [id: string, title: string, run: string | null, retryable: boolean]
   cancel: []
   busy: [value: boolean]
 }>()
-const initial = editable(props.record)
 const editor = ref(editable(props.record))
 const source = ref<AchievementInput['source']>('user_manual'),
   sourceId = ref<string>()
@@ -83,36 +82,28 @@ async function submit() {
   error.value = validateEditor(editor.value, props.research)
   if (error.value) return
   const record = props.record
-  if (record && ((initial.year && !editor.value.year) || (initial.until && !editor.value.until))) {
-    error.value = '已填写的年份或有效期不能清空，请修改后再保存。'
-    return
-  }
   lock(true)
   try {
-    const { data } = await (async () => {
-      if (props.research) {
-        const body = achievementBody(editor.value)
-        if (record && 'achievement_id' in record)
-          return productApi.updateAchievement(
-            record.achievement_id,
-            changes(achievementBody(initial), body),
-          )
-        return productApi.createAchievement({
-          ...body,
-          source: source.value,
-          source_id: sourceId.value,
-        })
-      }
-      const body = demandBody(editor.value)
-      if (record && 'demand_id' in record)
-        return productApi.updateDemand(record.demand_id, changes(demandBody(initial), body))
-      return productApi.createDemand(body)
-    })()
+    const result = record
+      ? await submitEdit(productApi, record, editor.value)
+      : props.research
+        ? await productApi.createAchievement({
+            ...achievementBody(editor.value),
+            source: source.value,
+            source_id: sourceId.value,
+          })
+        : await productApi.createDemand(demandBody(editor.value))
+    if (typeof result === 'string') {
+      error.value = result
+      return
+    }
+    const { data } = result
     emit(
       'saved',
       'achievement_id' in data ? data.achievement_id : data.demand_id,
       editor.value.title,
       data.run_id,
+      'dispatch_status' in data && data.dispatch_status === 'retryable',
     )
   } catch (e) {
     error.value =

@@ -1,3 +1,4 @@
+import type { HttpApi } from '../api/http'
 import type {
   Achievement,
   AchievementInput,
@@ -49,6 +50,36 @@ export function changes<T extends object>(before: T, after: T): Partial<T> {
   }
   return patch
 }
+
+export async function submitEdit(
+  api: Pick<HttpApi, 'updateAchievement' | 'updateDemand'>,
+  record: Achievement | Demand,
+  form: EditorFields,
+) {
+  const initial = editable(record)
+  const protectedFields = {
+    trl: '技术成熟度（TRL）',
+    doi: 'DOI',
+    year: '发表年份',
+    budget: '预算范围',
+    timeline: '项目周期',
+    until: '有效期',
+  } as const
+  const cleared = (Object.keys(protectedFields) as (keyof typeof protectedFields)[])
+    .filter((key) => String(initial[key] ?? '').trim() && !String(form[key] ?? '').trim())
+    .map((key) => protectedFields[key])
+  if (cleared.length) return `已填写的${cleared.join('、')}不能清空，请修改后再保存。`
+  const unchanged = '未检测到修改，未提交。'
+  if ('achievement_id' in record) {
+    const patch = changes(achievementBody(initial), achievementBody(form))
+    if (!Object.keys(patch).length) return unchanged
+    return api.updateAchievement(record.achievement_id, patch)
+  }
+  const patch = changes(demandBody(initial), demandBody(form))
+  if (!Object.keys(patch).length) return unchanged
+  return api.updateDemand(record.demand_id, patch)
+}
+
 // Older demands encode the comparison inside the value rather than a separate operator.
 function demandMetric(metric: Metric): Metric {
   if (metric.operator) return { ...metric }
@@ -107,7 +138,7 @@ export function achievementBody(f: EditorFields): AchievementInput {
     trl: f.trl ?? null,
     key_metrics: f.metrics,
     source_url: f.url.trim(),
-    doi: f.doi.trim(),
+    doi: f.doi.trim() || undefined,
     publication_year: f.year ?? undefined,
     type: f.type || undefined,
     language: f.language || undefined,
