@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from backend.auth import router as auth_router
 from backend.routers.achievements import router as achievements_router
+from backend.routers.admin import router as admin_router
 from backend.routers.demands import router as demands_router
 from backend.routers.intents import router as intents_router
 from backend.routers.matches import router as matches_router
@@ -60,6 +61,7 @@ app.include_router(tags_router)
 app.include_router(taxonomy_router)
 app.include_router(matches_router)
 app.include_router(intents_router)
+app.include_router(admin_router)
 
 @app.exception_handler(StarletteHTTPException)
 async def http_exception_handler(
