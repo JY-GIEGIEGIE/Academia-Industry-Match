@@ -5,7 +5,7 @@
 # 1. 验证创建意向、重复意向和双方发布条件
 # 2. 验证参与者与发起人的操作权限
 # 3. 验证确认、拒绝及非法状态变更
-# 4. 验证确认后才可获取双方模拟联系人
+# 4. 验证确认后根据账号类型返回真实或模拟联系人
 # 5. 验证合作意向列表筛选与分页
 #
 # 测试方式：pytest + TestClient + MagicMock（不写入真实意向）
@@ -286,11 +286,39 @@ def test_nonparticipant_cannot_get_contacts(client, login_as):
     assert response.status_code == 403
 
 
+
 @pytest.mark.parametrize("user", [RESEARCHER, ENTERPRISE])
-def test_confirmed_contacts_are_simulated(
-    client, login_as, user
+def test_confirmed_contacts_are_simulated_for_demo_accounts(
+    client, login_as, db, user
 ):
+    """
+    验证双方均为演示账号时返回模拟联系方式。
+    顶层及分侧 is_simulated 均应为 true。
+    """
     login_as(user)
+
+    researcher_account = {
+        "user_id": RESEARCHER["user_id"],
+        "display_name": RESEARCHER["display_name"],
+        "organization": "演示科研机构",
+        "contact_email": None,
+        "contact_phone": None,
+        "is_demo": True,
+    }
+
+    enterprise_account = {
+        "user_id": ENTERPRISE["user_id"],
+        "display_name": ENTERPRISE["display_name"],
+        "organization": "演示企业",
+        "contact_email": None,
+        "contact_phone": None,
+        "is_demo": True,
+    }
+
+    db.execute.return_value.mappings.return_value.all.return_value = [
+        researcher_account,
+        enterprise_account,
+    ]
 
     with patch(
         "backend.routers.intents.get_intent",
@@ -300,20 +328,36 @@ def test_confirmed_contacts_are_simulated(
             "/api/v1/intents/intent_001/contact"
         )
 
-    assert response.status_code == 200
+    assert response.status_code == 200, response.text
 
     data = response.json()["data"]
 
-    assert data["is_simulated"] is True
     assert data["status"] == "confirmed"
+    assert data["is_simulated"] is True
 
     for key in ("researcher_contact", "enterprise_contact"):
-        assert {"name", "email", "phone"} <= set(data[key])
-        assert data[key]["email"].endswith(".invalid")
+        contact = data[key]
+
+        assert contact["is_simulated"] is True
+        assert {
+            "name",
+            "email",
+            "phone",
+            "organization",
+            "is_simulated",
+        } <= set(contact)
+
+        assert contact["email"].endswith(".invalid")
 
     assert "is_mock" not in data
     assert "email" not in data
     assert "phone" not in data
+
+    # 联系人数据必须从数据库账号读取，而非直接返回固定响应。
+    assert db.execute.call_count == 1
+
+    sql = str(db.execute.call_args.args[0])
+    assert "FROM app_user" in sql
 
 
 def test_intent_list_filters(researcher, db):

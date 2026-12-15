@@ -1,6 +1,5 @@
-
 # ============================================================
-# 产学研合作意向管理 API（v0.3.0）
+# 产学研合作意向管理 API
 #
 # 功能说明：
 # 1. 科研人员或企业用户可对成果与需求表达合作意向
@@ -8,23 +7,25 @@
 # 3. 支持创建意向时填写可选附言（note，最多 300 字符）
 # 4. 支持合作意向列表查询、筛选及分页
 # 5. 在意向响应中返回 note 与 closed_at 字段
-# 6. 仅允许适当的接收方确认或拒绝合作意向
+# 6. 仅允许接收方确认或拒绝合作意向
 # 7. 允许合作双方关闭 expressed 状态的意向
 # 8. 关闭意向时记录 closed_at 并禁止披露联系方式
-# 9. 确认且满足开放条件后返回模拟联系方式
-# 10. 使用统一 API 响应格式及错误处理规范
-# 11. 统计当前用户收到且尚待处理的合作意向数量
+# 9. 统计当前用户收到且尚待处理的合作意向数量
+# 10. 确认后按真实账号与演示账号分别返回联系方式
+# 11. 支持双方独立 is_simulated 标记及混合账号场景
+# 12. 严格验证参与者权限及联系方式披露状态
+# 13. 使用统一 API 响应格式及错误处理规范
 #
 # 状态流转：expressed -> confirmed / declined / closed
-# 数据来源：intent、achievement、demand、match_score
+# 数据来源：intent、achievement、demand、match_score、app_user
 # 接口：
 #   POST /api/v1/intents
 #   GET  /api/v1/intents
+#   GET  /api/v1/intents/unread-count
 #   POST /api/v1/intents/{intent_id}/confirm
 #   POST /api/v1/intents/{intent_id}/decline
 #   POST /api/v1/intents/{intent_id}/close
 #   GET  /api/v1/intents/{intent_id}/contact
-#   GET  /api/v1/intents/unread-count
 # ============================================================
 
 from datetime import datetime
@@ -123,19 +124,20 @@ class IntentUnreadCountResponse(BaseModel):
 
 class ContactInfo(BaseModel):
     name: str
-    email: str
-    phone: str
+    email: str | None = None
+    phone: str | None = None
+    organization: str | None = None
+    is_simulated: bool
 
 
 class ContactData(BaseModel):
     intent_id: str
     status: Literal["confirmed"] = "confirmed"
-
     # 两个独立的模拟联系人，与 S-14 前端保持一致。
     researcher_contact: ContactInfo
     enterprise_contact: ContactInfo
+    is_simulated: bool
 
-    is_simulated: Literal[True] = True
 
 class ContactResponse(BaseModel):
     code: Literal[0] = 0
@@ -825,6 +827,50 @@ def close_intent(
         "data": to_intent_data(db, updated),
     }
 
+# ============================================================
+# Contact disclosure helpers
+# ============================================================
+
+DEMO_CONTACTS = {
+    "researcher": {
+        "name": "科研方演示联系人",
+        "email": "researcher@example.invalid",
+        "phone": "000-0000-0001",
+    },
+    "enterprise": {
+        "name": "企业方演示联系人",
+        "email": "enterprise@example.invalid",
+        "phone": "000-0000-0002",
+    },
+}
+
+
+def build_contact_info(
+    account: dict,
+    side: Literal["researcher", "enterprise"],
+) -> dict:
+    """
+    Build contact details for one collaboration participant.
+
+    Demo accounts receive simulated contact information.
+    Real accounts receive their registered contact details.
+    """
+    if account["is_demo"]:
+        return {
+            **DEMO_CONTACTS[side],
+            "organization": account["organization"] or None,
+            "is_simulated": True,
+        }
+
+    return {
+        "name": account["display_name"],
+        "organization": account["organization"] or None,
+        "email": account["contact_email"],
+        "phone": account["contact_phone"],
+        "is_simulated": False,
+    }
+
+
 
 # ============================================================
 # GET /api/v1/intents/{intent_id}/contact
@@ -833,26 +879,34 @@ def close_intent(
 @router.get(
     "/{intent_id}/contact",
     response_model=ContactResponse,
-    summary="Get mock contact information",
+    summary="Get confirmed collaboration contact information",
 )
 def get_intent_contact(
     intent_id: str,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db),  # noqa: B008
     user: dict = Depends(get_current_user),
 ):
+    """
+    Return contact information for a confirmed collaboration intent.
+
+    Only participants may access the contacts after confirmation.
+    Demo accounts use simulated details; real accounts use their
+    registered profile contact fields.
+    """
+    # 1. Retrieve the intent and both publishers.
     row = get_intent(
         db=db,
         intent_id=intent_id,
     )
 
-    # 1. 只有合作双方可以访问。
+    # 2. Only collaboration participants may view contacts.
     if not user_is_participant(user, row):
         raise HTTPException(
             status_code=403,
             detail="Not a collaboration participant",
         )
 
-    # 2. 必须已经确认并开放联系方式。
+    # 3. Contacts must be explicitly revealed after confirmation.
     if (
         row["status"] != "confirmed"
         or not row["contact_revealed"]
@@ -862,23 +916,67 @@ def get_intent_contact(
             detail="Contacts are available only after confirmation",
         )
 
-    # 3. 返回双方模拟联系方式，不使用真实个人数据。
+    # 4. Load both publisher accounts after authorization.
+    accounts = db.execute(
+        text("""
+            SELECT
+                user_id,
+                display_name,
+                organization,
+                contact_email,
+                contact_phone,
+                is_demo
+            FROM app_user
+            WHERE user_id IN (
+                :researcher_id,
+                :enterprise_id
+            )
+        """),
+        {
+            "researcher_id": row["researcher_id"],
+            "enterprise_id": row["enterprise_id"],
+        },
+    ).mappings().all()
+
+    account_by_id = {
+        account["user_id"]: dict(account)
+        for account in accounts
+    }
+
+    researcher = account_by_id.get(row["researcher_id"])
+    enterprise = account_by_id.get(row["enterprise_id"])
+
+    if researcher is None or enterprise is None:
+        raise HTTPException(
+            status_code=500,
+            detail="Collaboration publisher account not found",
+        )
+
+    # 5. Prepare real or simulated contact data independently.
+    researcher_contact = build_contact_info(
+        researcher,
+        "researcher",
+    )
+    enterprise_contact = build_contact_info(
+        enterprise,
+        "enterprise",
+    )
+
+    # 6. The complete intent is simulated only if both sides
+    # are demo accounts.
+    both_simulated = (
+        researcher_contact["is_simulated"]
+        and enterprise_contact["is_simulated"]
+    )
+
     return {
         "code": 0,
         "message": "success",
         "data": {
             "intent_id": intent_id,
             "status": "confirmed",
-            "researcher_contact": {
-                "name": "科研方演示联系人",
-                "email": "researcher@example.invalid",
-                "phone": "000-0000-0001",
-            },
-            "enterprise_contact": {
-                "name": "企业方演示联系人",
-                "email": "enterprise@example.invalid",
-                "phone": "000-0000-0002",
-            },
-            "is_simulated": True,
+            "researcher_contact": researcher_contact,
+            "enterprise_contact": enterprise_contact,
+            "is_simulated": both_simulated,
         },
     }
