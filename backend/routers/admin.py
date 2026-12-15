@@ -15,6 +15,9 @@
 # 11. 支持管理员按运行状态分页查看全局任务
 # 12. 关联匹配任务投递信息并返回脱敏错误摘要
 # 13. 保留历史任务查询兼容性，不暴露内部日志及配置
+# 14. 支持管理员对 failed/partial 任务派生新 run_id 重试
+# 15. 通过共享投递服务传递 retry_of，保留任务溯源
+
 #
 # 数据来源：achievement
 # 接口：
@@ -22,6 +25,7 @@
 #   POST /api/v1/admin/achievements/{achievement_id}/review
 #   GET /api/v1/admin/overview
 #   GET /api/v1/admin/pipeline-runs
+#   POST /api/v1/admin/pipeline-runs/{run_id}/retry
 # ============================================================
 
 from datetime import datetime
@@ -230,6 +234,22 @@ def safe_pipeline_error_summary(row: dict) -> str | None:
         return "Pipeline completed partially"
 
     return None
+
+
+# ============================================================
+# S-19 管理员任务重试响应模型
+# ============================================================
+
+class AdminPipelineRetryData(BaseModel):
+    original_run_id: str
+    new_run_id: str
+    dispatch_status: Literal["submitted"]
+
+
+class AdminPipelineRetryResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: AdminPipelineRetryData
 
 
 # ============================================================
@@ -791,5 +811,133 @@ def list_admin_pipeline_runs(
                     total + page_size - 1
                 ) // page_size,
             },
+        },
+    }
+
+
+# ============================================================
+# POST /api/v1/admin/pipeline-runs/{run_id}/retry
+#
+# 功能说明：
+# 1. 仅管理员可重试已执行的 failed/partial 任务
+# 2. 校验原始任务及匹配投递记录
+# 3. 生成新的 run_id，保留原始任务记录
+# 4. 复用现有 match_dispatch 持久化投递机制
+# 5. 将 retry_of 传给 Worker，保存任务溯源
+# 6. 不修改原 pipeline_run，不覆盖历史状态
+# ============================================================
+
+@router.post(
+    "/pipeline-runs/{run_id}/retry",
+    response_model=AdminPipelineRetryResponse,
+    status_code=202,
+    summary="Retry failed or partial pipeline run",
+)
+def retry_admin_pipeline_run(
+    run_id: str,
+    db: Session = Depends(get_db),
+):
+    try:
+        # 1. Check and lock the original run.
+        original = db.execute(
+            text("""
+                SELECT run_id, status
+                FROM pipeline_run
+                WHERE run_id = :run_id
+                FOR UPDATE
+            """),
+            {"run_id": run_id},
+        ).mappings().first()
+
+        if original is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Pipeline run not found",
+            )
+
+        # 2. Only failed/partial runs may be retried.
+        if original["status"] not in ("failed", "partial"):
+            raise HTTPException(
+                status_code=409,
+                detail="Pipeline run is not retryable",
+            )
+
+        # 3. Read existing dispatch information.
+        dispatch = db.execute(
+            text("""
+                SELECT
+                    object_type,
+                    object_id,
+                    publisher_user_id
+                FROM match_dispatch
+                WHERE run_id = :run_id
+            """),
+            {"run_id": run_id},
+        ).mappings().first()
+
+        if dispatch is None:
+            raise HTTPException(
+                status_code=409,
+                detail="Original matching dispatch not found",
+            )
+
+        if dispatch["object_type"] not in (
+            "achievement", "demand"
+        ):
+            raise HTTPException(
+                status_code=409,
+                detail="Unsupported dispatch object type",
+            )
+
+        # 4. Generate a new run ID.
+        new_run_id = f"run_{uuid4().hex[:12]}"
+
+        # 5. Insert a new dispatch record.
+        db.execute(
+            text("""
+                INSERT INTO match_dispatch (
+                    run_id,
+                    object_type,
+                    object_id,
+                    publisher_user_id,
+                    dispatch_status
+                )
+                VALUES (
+                    :new_run_id,
+                    :object_type,
+                    :object_id,
+                    :publisher_user_id,
+                    'pending'
+                )
+            """),
+            {
+                "new_run_id": new_run_id,
+                "object_type": dispatch["object_type"],
+                "object_id": dispatch["object_id"],
+                "publisher_user_id": dispatch["publisher_user_id"],
+            },
+        )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    # 6. Submit the new task with retry lineage.
+    # Requires the signature introduced by PR #58.
+    submit_matching_job(
+        db,
+        new_run_id,
+        retry_of=run_id,
+    )
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "original_run_id": run_id,
+            "new_run_id": new_run_id,
+            "dispatch_status": "submitted",
         },
     }
