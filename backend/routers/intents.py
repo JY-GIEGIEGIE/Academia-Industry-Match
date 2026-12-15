@@ -13,6 +13,7 @@
 # 8. 关闭意向时记录 closed_at 并禁止披露联系方式
 # 9. 确认且满足开放条件后返回模拟联系方式
 # 10. 使用统一 API 响应格式及错误处理规范
+# 11. 统计当前用户收到且尚待处理的合作意向数量
 #
 # 状态流转：expressed -> confirmed / declined / closed
 # 数据来源：intent、achievement、demand、match_score
@@ -23,6 +24,7 @@
 #   POST /api/v1/intents/{intent_id}/decline
 #   POST /api/v1/intents/{intent_id}/close
 #   GET  /api/v1/intents/{intent_id}/contact
+#   GET  /api/v1/intents/unread-count
 # ============================================================
 
 from datetime import datetime
@@ -107,6 +109,16 @@ class IntentListResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: IntentListData
+
+
+class IntentUnreadCountData(BaseModel):
+    pending_confirm_count: int = Field(ge=0)
+
+
+class IntentUnreadCountResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: IntentUnreadCountData
 
 
 class ContactInfo(BaseModel):
@@ -558,6 +570,57 @@ def list_intents(
                     (total + page_size - 1) // page_size
                 ),
             },
+        },
+    }
+
+
+# ============================================================
+# GET /api/v1/intents/unread-count
+# ============================================================
+
+@router.get(
+    "/unread-count",
+    response_model=IntentUnreadCountResponse,
+    summary="Count received collaboration intents awaiting confirmation",
+)
+def get_unread_intent_count(
+    db: Session = Depends(get_db),  # noqa: B008
+    user: dict = Depends(get_current_user),
+):
+    """
+    Count expressed collaboration intents awaiting the current user.
+
+    Only received intents are counted. Intents initiated by the
+    authenticated user or already resolved are excluded.
+    """
+    result = db.execute(
+        text("""
+            SELECT COUNT(*)
+            FROM intent AS i
+
+            JOIN achievement AS a
+              ON a.achievement_id = i.achievement_id
+
+            JOIN demand AS d
+              ON d.demand_id = i.demand_id
+
+            WHERE i.status = 'expressed'
+              AND i.initiator_user_id <> :user_id
+              AND (
+                  a.publisher_user_id = :user_id
+                  OR d.publisher_user_id = :user_id
+              )
+        """),
+        {"user_id": user["user_id"]},
+    )
+
+    count = result.scalar_one()
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "pending_confirm_count": count,
         },
     }
 
