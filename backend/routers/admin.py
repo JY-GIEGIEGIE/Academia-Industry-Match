@@ -10,11 +10,14 @@
 # 6. 支持管理员审核成果并记录审核人、审核时间及备注
 # 7. 支持人工修正主技术领域与 TRL，保留原有抽取信息
 # 8. 仅在匹配关键字段实际变化时标记旧结果失效并触发重算
+# 9. 汇总全局成果、需求、匹配、意向及反馈统计
+# 10. 统计最近 24 小时任务运行状态分布
 #
 # 数据来源：achievement
 # 接口：
 #   GET /api/v1/admin/review-queue
 #   POST /api/v1/admin/achievements/{achievement_id}/review
+#   GET /api/v1/admin/overview
 # ============================================================
 
 from datetime import datetime
@@ -119,6 +122,46 @@ class AchievementReviewResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: AchievementReviewData
+
+
+# ============================================================
+# S-19: Administrator overview response models
+# ============================================================
+
+class IntentStatusCounts(BaseModel):
+    expressed: int = 0
+    confirmed: int = 0
+    declined: int = 0
+    closed: int = 0
+
+
+class FeedbackRatingCounts(BaseModel):
+    useful: int = 0
+    neutral: int = 0
+    irrelevant: int = 0
+
+
+class PipelineStatusCounts(BaseModel):
+    running: int = 0
+    success: int = 0
+    partial: int = 0
+    failed: int = 0
+
+
+class AdminOverviewData(BaseModel):
+    total_achievements: int
+    needs_review_count: int
+    total_demands: int
+    total_matches: int
+    intent_status_counts: IntentStatusCounts
+    feedback_rating_counts: FeedbackRatingCounts
+    pipeline_runs_24h: PipelineStatusCounts
+
+
+class AdminOverviewResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: AdminOverviewData
 
 
 # ============================================================
@@ -457,4 +500,112 @@ def review_achievement(
             ),
             "run_id": run_id,
         },
+    }
+
+
+# ============================================================
+# GET /api/v1/admin/overview
+# ============================================================
+
+@router.get(
+    "/overview",
+    response_model=AdminOverviewResponse,
+    summary="Get administrator dashboard statistics",
+)
+def get_admin_overview(
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    """
+    Return global administrator dashboard statistics.
+
+    Counts are calculated directly from database tables.
+    Pipeline statistics cover runs started in the past 24 hours.
+    """
+    row = db.execute(
+        text("""
+            SELECT
+                (SELECT COUNT(*)
+                 FROM achievement) AS total_achievements,
+
+                (SELECT COUNT(*)
+                 FROM achievement
+                 WHERE review_status = 'needs_review')
+                    AS needs_review_count,
+
+                (SELECT COUNT(*)
+                 FROM demand) AS total_demands,
+
+                (SELECT COUNT(*)
+                 FROM match_score) AS total_matches,
+
+                (
+                    SELECT jsonb_build_object(
+                        'expressed',
+                            COUNT(*) FILTER (
+                                WHERE status = 'expressed'
+                            ),
+                        'confirmed',
+                            COUNT(*) FILTER (
+                                WHERE status = 'confirmed'
+                            ),
+                        'declined',
+                            COUNT(*) FILTER (
+                                WHERE status = 'declined'
+                            ),
+                        'closed',
+                            COUNT(*) FILTER (
+                                WHERE status = 'closed'
+                            )
+                    )
+                    FROM intent
+                ) AS intent_status_counts,
+
+                (
+                    SELECT jsonb_build_object(
+                        'useful',
+                            COUNT(*) FILTER (
+                                WHERE rating = 'useful'
+                            ),
+                        'neutral',
+                            COUNT(*) FILTER (
+                                WHERE rating = 'neutral'
+                            ),
+                        'irrelevant',
+                            COUNT(*) FILTER (
+                                WHERE rating = 'irrelevant'
+                            )
+                    )
+                    FROM match_feedback
+                ) AS feedback_rating_counts,
+
+                (
+                    SELECT jsonb_build_object(
+                        'running',
+                            COUNT(*) FILTER (
+                                WHERE status = 'running'
+                            ),
+                        'success',
+                            COUNT(*) FILTER (
+                                WHERE status = 'success'
+                            ),
+                        'partial',
+                            COUNT(*) FILTER (
+                                WHERE status = 'partial'
+                            ),
+                        'failed',
+                            COUNT(*) FILTER (
+                                WHERE status = 'failed'
+                            )
+                    )
+                    FROM pipeline_run
+                    WHERE started_at >=
+                          now() - INTERVAL '24 hours'
+                ) AS pipeline_runs_24h
+        """)
+    ).mappings().one()
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": dict(row),
     }
