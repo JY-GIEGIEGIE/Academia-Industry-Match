@@ -1,4 +1,3 @@
-
 # ============================================================
 # 成果与企业需求匹配结果查询及反馈 API（v0.3.0）
 #
@@ -9,7 +8,8 @@
 # 4. 聚合成果与需求摘要，保留 B2 回退结果中的空 risk/evidence
 # 5. 支持已认证用户提交或幂等更新匹配反馈
 # 6. 支持查询当前用户对指定匹配的反馈，未提交时返回 null
-# 7. 严格从 JWT 获取用户身份，防止越权读取或提交反馈
+# 7. 支持按更新时间倒序分页查询当前用户的历史反馈
+# 8. 严格从 JWT 获取用户身份，防止越权读取或提交反馈
 #
 # 数据来源：match_score、achievement、demand、enterprise、
 #           achievement_tag、achievement_text、achievement_extraction、
@@ -20,6 +20,7 @@
 #   GET  /api/v1/matches/{match_id}
 #   POST /api/v1/matches/{match_id}/feedback
 #   GET  /api/v1/matches/{match_id}/feedback
+#   GET  /api/v1/feedback/mine
 # ============================================================
 
 import json
@@ -177,6 +178,17 @@ class MatchFeedbackOptionalResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: MatchFeedbackData | None = None
+
+
+class MatchFeedbackListData(BaseModel):
+    items: list[MatchFeedbackData]
+    pagination: Pagination
+
+
+class MatchFeedbackListResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: MatchFeedbackListData
 
 
 # ---------- Matching fields ----------
@@ -686,4 +698,87 @@ def get_match_feedback(
         "code": 0,
         "message": "success",
         "data": data,
+    }
+
+
+# ---------- S-19: List current user's feedback history ----------
+
+@router.get(
+    "/feedback/mine",
+    response_model=MatchFeedbackListResponse,
+    summary="Get current user's feedback history",
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Invalid pagination parameters",
+        },
+    },
+)
+def list_my_feedback(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    """
+    Return the authenticated user's paginated feedback history.
+
+    Results are ordered by updated_at descending, with feedback_id
+    as a deterministic tie-breaker. Only feedback belonging to the
+    current JWT user is returned.
+    """
+    user_id = user["user_id"]
+
+    # 1. Count the user's feedback records.
+    total = db.execute(
+        text("""
+            SELECT COUNT(*)
+            FROM match_feedback
+            WHERE user_id = :user_id
+        """),
+        {"user_id": user_id},
+    ).scalar_one()
+
+    # 2. Retrieve the requested page.
+    rows = db.execute(
+        text("""
+            SELECT
+                feedback_id,
+                match_id,
+                user_id,
+                rating,
+                reason_tags,
+                comment,
+                created_at,
+                updated_at
+            FROM match_feedback
+            WHERE user_id = :user_id
+            ORDER BY updated_at DESC, feedback_id
+            LIMIT :limit OFFSET :offset
+        """),
+        {
+            "user_id": user_id,
+            "limit": page_size,
+            "offset": (page - 1) * page_size,
+        },
+    ).mappings().all()
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "items": [dict(row) for row in rows],
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": (
+                    total + page_size - 1
+                ) // page_size,
+            },
+        },
     }
