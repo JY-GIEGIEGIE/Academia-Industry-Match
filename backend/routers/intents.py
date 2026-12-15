@@ -1,23 +1,27 @@
+
 # ============================================================
-# 产学研合作意向管理 API
+# 产学研合作意向管理 API（v0.3.0）
 #
 # 功能说明：
 # 1. 科研人员或企业用户可对成果与需求表达合作意向
 # 2. 验证身份、参与方及发布归属，阻止重复创建合作意向
 # 3. 支持创建意向时填写可选附言（note，最多 300 字符）
 # 4. 支持合作意向列表查询、筛选及分页
-# 5. 在意向创建及列表响应中返回 note 与 closed_at 字段
+# 5. 在意向响应中返回 note 与 closed_at 字段
 # 6. 仅允许适当的接收方确认或拒绝合作意向
-# 7. 确认且满足开放条件后返回模拟联系方式
-# 8. 使用统一 API 响应格式及错误处理规范
+# 7. 允许合作双方关闭 expressed 状态的意向
+# 8. 关闭意向时记录 closed_at 并禁止披露联系方式
+# 9. 确认且满足开放条件后返回模拟联系方式
+# 10. 使用统一 API 响应格式及错误处理规范
 #
-# 状态流转：expressed -> confirmed / declined
+# 状态流转：expressed -> confirmed / declined / closed
 # 数据来源：intent、achievement、demand、match_score
 # 接口：
 #   POST /api/v1/intents
 #   GET  /api/v1/intents
 #   POST /api/v1/intents/{intent_id}/confirm
 #   POST /api/v1/intents/{intent_id}/decline
+#   POST /api/v1/intents/{intent_id}/close
 #   GET  /api/v1/intents/{intent_id}/contact
 # ============================================================
 
@@ -677,6 +681,86 @@ def decline_intent(
         user=user,
         new_status="declined",
     )
+
+
+# ============================================================
+# POST /api/v1/intents/{intent_id}/close
+# ============================================================
+
+@router.post(
+    "/{intent_id}/close",
+    response_model=IntentResponse,
+    summary="Close collaboration intent",
+)
+def close_intent(
+    intent_id: str,
+    db: Session = Depends(get_db),
+    user: dict = Depends(get_current_user),
+):
+    """
+    Close an expressed collaboration intent.
+
+    Either participant may close the intent. Confirmed, declined,
+    or already closed intents cannot be closed again.
+    """
+    try:
+        # 1. Lock the intent to prevent concurrent state changes.
+        row = get_intent(
+            db,
+            intent_id,
+            lock=True,
+        )
+
+        # 2. Only the researcher or enterprise participant
+        # may close this collaboration intent.
+        if not user_is_participant(user, row):
+            raise HTTPException(
+                status_code=403,
+                detail="Not a collaboration participant",
+            )
+
+        # 3. Only expressed intents may transition to closed.
+        if row["status"] != "expressed":
+            raise HTTPException(
+                status_code=409,
+                detail="Only expressed intents can be closed",
+            )
+
+        # 4. Close the intent and disable contact disclosure.
+        result = db.execute(
+            text("""
+                UPDATE intent
+                SET status = 'closed',
+                    closed_at = now(),
+                    contact_revealed = false,
+                    updated_at = now()
+                WHERE intent_id = :intent_id
+                  AND status = 'expressed'
+            """),
+            {"intent_id": intent_id},
+        )
+
+        # Defensive check against an unexpected concurrent change.
+        if result.rowcount != 1:
+            raise HTTPException(
+                status_code=409,
+                detail="Intent status has changed",
+            )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    # 5. Reload the intent to return updated note/closed_at.
+    updated = get_intent(db, intent_id)
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": to_intent_data(db, updated),
+    }
 
 
 # ============================================================
