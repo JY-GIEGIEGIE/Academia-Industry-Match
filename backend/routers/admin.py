@@ -17,7 +17,9 @@
 # 13. 保留历史任务查询兼容性，不暴露内部日志及配置
 # 14. 支持管理员对 failed/partial 任务派生新 run_id 重试
 # 15. 通过共享投递服务传递 retry_of，保留任务溯源
-
+# 16. 返回 Reranker 开关、模型身份、版本与文件可用性
+# 17. 读取可用的离线评测摘要，预留反馈重训对比字段
+# 18. 不向管理员接口暴露内部绝对路径和敏感配置
 #
 # 数据来源：achievement
 # 接口：
@@ -26,8 +28,13 @@
 #   GET /api/v1/admin/overview
 #   GET /api/v1/admin/pipeline-runs
 #   POST /api/v1/admin/pipeline-runs/{run_id}/retry
+#   GET /api/v1/admin/reranker/status
 # ============================================================
 
+
+import json
+import math
+from pathlib import Path
 from datetime import datetime
 from typing import Literal
 from uuid import uuid4
@@ -45,6 +52,7 @@ from backend.routers.publishing import (
 )
 from backend.routers.taxonomy import DIMENSIONS
 from backend.services.match_dispatch import submit_matching_job
+from backend.services.reranker import reranker_info
 
 
 router = APIRouter(
@@ -250,6 +258,83 @@ class AdminPipelineRetryResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: AdminPipelineRetryData
+
+
+# ============================================================
+# S-19 Reranker 评测摘要读取
+# ============================================================
+
+def _finite_metric(value):
+    if type(value) not in (int, float):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def load_reranker_evaluation() -> dict | None:
+    """Read a safe subset of the optional S-16 metrics artifact."""
+    metrics_path = (
+        Path(__file__).resolve().parents[2]
+        / "data"
+        / "interim"
+        / "s16_final_metrics.json"
+    )
+
+    try:
+        with metrics_path.open("r", encoding="utf-8") as file:
+            metrics = json.load(file)
+    except (OSError, ValueError):
+        return None
+
+    if not isinstance(metrics, dict):
+        return None
+
+    def metric(section, key):
+        obj = metrics.get(section)
+        if not isinstance(obj, dict):
+            return None
+        return _finite_metric(obj.get(key))
+
+    return {
+        "pair_auc": metric("pairs", "auc"),
+        "b2_pair_auc": metric("b2_pairs", "auc"),
+        "query_ndcg_at_10": metric(
+            "queries", "mean_ndcg_at_10"
+        ),
+        "b2_query_ndcg_at_10": metric(
+            "b2_queries", "mean_ndcg_at_10"
+        ),
+        "query_pair_auc": metric("query_pairs", "auc"),
+        "b2_query_pair_auc": metric("b2_query_pairs", "auc"),
+    }
+
+
+# ============================================================
+# S-19 管理员 Reranker 状态响应模型
+# ============================================================
+
+class RerankerEvaluationSummary(BaseModel):
+    pair_auc: float | None = None
+    b2_pair_auc: float | None = None
+    query_ndcg_at_10: float | None = None
+    b2_query_ndcg_at_10: float | None = None
+    query_pair_auc: float | None = None
+    b2_query_pair_auc: float | None = None
+
+
+class AdminRerankerStatusData(BaseModel):
+    enabled: bool
+    model: str
+    version: str
+    supported_dataset_version: str
+    model_available: bool
+    offline_evaluation: RerankerEvaluationSummary | None = None
+    feedback_retraining: dict | None = None
+
+
+class AdminRerankerStatusResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: AdminRerankerStatusData
 
 
 # ============================================================
@@ -939,5 +1024,44 @@ def retry_admin_pipeline_run(
             "original_run_id": run_id,
             "new_run_id": new_run_id,
             "dispatch_status": "submitted",
+        },
+    }
+
+
+# ============================================================
+# GET /api/v1/admin/reranker/status
+#
+# 功能说明：
+# 1. 查询 Reranker 配置与模型版本
+# 2. 检查本地模型文件是否存在
+# 3. 返回 S-16 离线评测摘要
+# 4. 为 S-22 反馈重训结果预留字段
+# 5. 不泄露内部文件路径、模型内容及敏感配置
+# 6. 只允许管理员访问
+# ============================================================
+
+@router.get(
+    "/reranker/status",
+    response_model=AdminRerankerStatusResponse,
+    summary="Get reranker operational status",
+)
+def get_admin_reranker_status():
+    info = reranker_info()
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "enabled": info["enabled"],
+            "model": info["model"],
+            "version": info["version"],
+            "supported_dataset_version": (
+                info["supported_dataset_version"]
+            ),
+            "model_available": info["model_exists"],
+            "offline_evaluation": (
+                load_reranker_evaluation()
+            ),
+            "feedback_retraining": None,
         },
     }
