@@ -12,12 +12,16 @@
 # 8. 仅在匹配关键字段实际变化时标记旧结果失效并触发重算
 # 9. 汇总全局成果、需求、匹配、意向及反馈统计
 # 10. 统计最近 24 小时任务运行状态分布
+# 11. 支持管理员按运行状态分页查看全局任务
+# 12. 关联匹配任务投递信息并返回脱敏错误摘要
+# 13. 保留历史任务查询兼容性，不暴露内部日志及配置
 #
 # 数据来源：achievement
 # 接口：
 #   GET /api/v1/admin/review-queue
 #   POST /api/v1/admin/achievements/{achievement_id}/review
 #   GET /api/v1/admin/overview
+#   GET /api/v1/admin/pipeline-runs
 # ============================================================
 
 from datetime import datetime
@@ -162,6 +166,70 @@ class AdminOverviewResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: AdminOverviewData
+
+
+# ============================================================
+# S-19: Administrator pipeline monitoring models
+# ============================================================
+
+AdminPipelineStatus = Literal[
+    "running",
+    "partial",
+    "failed",
+]
+
+
+class AdminPipelineRunItem(BaseModel):
+    run_id: str
+    stage: str
+    status: Literal["running", "success", "partial", "failed"]
+    started_at: datetime
+    finished_at: datetime | None = None
+
+    object_type: Literal["achievement", "demand"] | None = None
+    object_id: str | None = None
+
+    dispatch_status: str | None = None
+    attempt_count: int | None = None
+    error_summary: str | None = None
+
+
+class AdminPipelineRunsData(BaseModel):
+    items: list[AdminPipelineRunItem]
+    pagination: Pagination
+
+
+class AdminPipelineRunsResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: AdminPipelineRunsData
+
+
+# ============================================================
+# S-19: Safe pipeline error summaries
+# ============================================================
+
+def safe_pipeline_error_summary(row: dict) -> str | None:
+    """
+    Return a safe operational summary.
+
+    Never return raw last_error, traceback, file paths,
+    environment variables, or sensitive configuration.
+    """
+    status = row["status"]
+    dispatch_status = row.get("dispatch_status")
+    has_dispatch_error = bool(row.get("has_dispatch_error"))
+
+    if has_dispatch_error or dispatch_status == "retryable":
+        return "Matching task submission failed"
+
+    if status == "failed":
+        return "Pipeline execution failed"
+
+    if status == "partial":
+        return "Pipeline completed partially"
+
+    return None
 
 
 # ============================================================
@@ -608,4 +676,120 @@ def get_admin_overview(
         "code": 0,
         "message": "success",
         "data": dict(row),
+    }
+
+
+# ============================================================
+# GET /api/v1/admin/pipeline-runs
+# ============================================================
+
+@router.get(
+    "/pipeline-runs",
+    response_model=AdminPipelineRunsResponse,
+    summary="List pipeline runs for administrators",
+)
+def list_admin_pipeline_runs(
+    status: AdminPipelineStatus | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+):
+    """
+    List global pipeline runs.
+
+    By default, show running, partial, and failed runs.
+    Optional status filtering restricts results to one state.
+    """
+    conditions = [
+        "p.status IN ('running', 'partial', 'failed')"
+    ]
+    params = {}
+
+    # 1. Apply optional status filter.
+    if status is not None:
+        conditions.append("p.status = :status")
+        params["status"] = status
+
+    where_sql = "WHERE " + " AND ".join(conditions)
+
+    # 2. Count matching pipeline runs.
+    total = db.execute(
+        text(f"""
+            SELECT COUNT(*)
+            FROM pipeline_run AS p
+            {where_sql}
+        """),
+        params,
+    ).scalar_one()
+
+    # 3. Retrieve the requested page with dispatch metadata.
+    rows = db.execute(
+        text(f"""
+            SELECT
+                p.run_id,
+                p.stage,
+                p.status,
+                p.started_at,
+                p.finished_at,
+
+                d.object_type,
+                d.object_id,
+                d.dispatch_status,
+                d.attempt_count,
+
+                (
+                    d.last_error IS NOT NULL
+                    AND d.last_error <> ''
+                ) AS has_dispatch_error
+
+            FROM pipeline_run AS p
+
+            LEFT JOIN match_dispatch AS d
+              ON d.run_id = p.run_id
+
+            {where_sql}
+
+            ORDER BY
+                p.started_at DESC,
+                p.run_id DESC
+
+            LIMIT :limit
+            OFFSET :offset
+        """),
+        {
+            **params,
+            "limit": page_size,
+            "offset": (page - 1) * page_size,
+        },
+    ).mappings().all()
+
+    # 4. Convert database rows to safe API objects.
+    items = []
+
+    for row in rows:
+        item = dict(row)
+
+        item["error_summary"] = safe_pipeline_error_summary(
+            item
+        )
+
+        # Internal flag is used only to choose a safe summary.
+        item.pop("has_dispatch_error", None)
+
+        items.append(item)
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "items": items,
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": (
+                    total + page_size - 1
+                ) // page_size,
+            },
+        },
     }
