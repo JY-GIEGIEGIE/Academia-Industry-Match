@@ -7,22 +7,33 @@
 # 3. 返回成果审核状态、发布信息及审核留痕
 # 4. 通过 require_role("admin") 限制访问权限
 # 5. 使用统一 API 响应格式
+# 6. 支持管理员审核成果并记录审核人、审核时间及备注
+# 7. 支持人工修正主技术领域与 TRL，保留原有抽取信息
+# 8. 仅在匹配关键字段实际变化时标记旧结果失效并触发重算
 #
 # 数据来源：achievement
 # 接口：
 #   GET /api/v1/admin/review-queue
+#   POST /api/v1/admin/achievements/{achievement_id}/review
 # ============================================================
 
 from datetime import datetime
 from typing import Literal
+from uuid import uuid4
 
-from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel, Field
+from fastapi import APIRouter, Depends, Query, HTTPException
+from pydantic import BaseModel, Field, ConfigDict
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from backend.auth import require_role
 from backend.database import get_db
+from backend.routers.publishing import (
+    insert_match_dispatch,
+    _save_achievement_extraction,
+)
+from backend.routers.taxonomy import DIMENSIONS
+from backend.services.match_dispatch import submit_matching_job
 
 
 router = APIRouter(
@@ -69,6 +80,45 @@ class ReviewQueueResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: ReviewQueueData
+
+
+# ---------- S-19: Achievement review schemas ----------
+
+class AchievementReviewRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    review_status: Literal["approved", "rejected"]
+
+    primary_tech_field: str | None = Field(
+        default=None,
+        min_length=1,
+    )
+    trl: int | None = Field(
+        default=None,
+        ge=1,
+        le=9,
+    )
+    review_note: str | None = Field(
+        default=None,
+        max_length=500,
+    )
+
+
+class AchievementReviewData(BaseModel):
+    achievement_id: str
+    review_status: Literal["approved", "rejected"]
+    reviewed_by: str
+    reviewed_at: datetime
+    review_note: str | None = None
+    primary_tech_field: str | None = None
+    trl: int | None = None
+    run_id: str | None = None
+
+
+class AchievementReviewResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: AchievementReviewData
 
 
 # ============================================================
@@ -150,5 +200,261 @@ def list_review_queue(
                     total + page_size - 1
                 ) // page_size,
             },
+        },
+    }
+
+
+# ============================================================
+# POST /api/v1/admin/achievements/{achievement_id}/review
+# ============================================================
+
+@router.post(
+    "/achievements/{achievement_id}/review",
+    response_model=AchievementReviewResponse,
+    summary="Review and correct an achievement",
+)
+def review_achievement(
+    achievement_id: str,
+    request: AchievementReviewRequest,
+    db: Session = Depends(get_db),  # noqa: B008
+    user: dict = Depends(require_role("admin")),
+):
+    """
+    Approve or reject an achievement and optionally correct its
+    primary technology field and TRL.
+
+    Only substantive changes to the primary field or TRL trigger
+    match invalidation and asynchronous recalculation.
+    """
+    # Validate the technical field before starting writes.
+    if request.primary_tech_field is not None:
+        valid_codes = {
+            item["code"]
+            for dimension in DIMENSIONS
+            if dimension["dimension"] == "tech_field"
+            for item in dimension["values"]
+        }
+        if request.primary_tech_field not in valid_codes:
+            raise HTTPException(
+                status_code=422,
+                detail="Invalid primary technology field",
+            )
+
+    run_id = None
+
+    try:
+        # Lock the achievement during review.
+        record = db.execute(
+            text("""
+                SELECT
+                    achievement_id,
+                    publisher_user_id,
+                    dataset_version
+                FROM achievement
+                WHERE achievement_id = :achievement_id
+                FOR UPDATE
+            """),
+            {"achievement_id": achievement_id},
+        ).mappings().first()
+
+        if record is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Achievement not found",
+            )
+
+        # Read existing primary technical field.
+        previous_field = db.execute(
+            text("""
+                SELECT code
+                FROM achievement_tag
+                WHERE achievement_id = :achievement_id
+                  AND dimension = 'tech_field'
+                  AND is_primary = true
+            """),
+            {"achievement_id": achievement_id},
+        ).scalar_one_or_none()
+
+        # Read existing TRL and metrics.
+        extraction = db.execute(
+            text("""
+                SELECT trl, key_metrics
+                FROM achievement_extraction
+                WHERE achievement_id = :achievement_id
+            """),
+            {"achievement_id": achievement_id},
+        ).mappings().first()
+
+        previous_trl = extraction["trl"] if extraction else None
+
+        field_changed = (
+            request.primary_tech_field is not None
+            and request.primary_tech_field != previous_field
+        )
+        trl_changed = (
+            request.trl is not None
+            and request.trl != previous_trl
+        )
+
+        # Update review status and audit fields.
+        audit = db.execute(
+            text("""
+                UPDATE achievement
+                SET review_status = :review_status,
+                    reviewed_by = :reviewed_by,
+                    reviewed_at = now(),
+                    review_note = :review_note,
+                    updated_at = now()
+                WHERE achievement_id = :achievement_id
+                RETURNING reviewed_at
+            """),
+            {
+                "achievement_id": achievement_id,
+                "review_status": request.review_status,
+                "reviewed_by": user["user_id"],
+                "review_note": request.review_note,
+            },
+        ).mappings().one()
+
+        # Correct the primary technology tag only when changed.
+        if field_changed:
+            db.execute(
+                text("""
+                    UPDATE achievement_tag
+                    SET is_primary = false
+                    WHERE achievement_id = :achievement_id
+                      AND dimension = 'tech_field'
+                      AND is_primary = true
+                """),
+                {"achievement_id": achievement_id},
+            )
+
+            db.execute(
+                text("""
+                    INSERT INTO achievement_tag (
+                        tag_id,
+                        achievement_id,
+                        dimension,
+                        code,
+                        is_primary,
+                        confidence,
+                        method,
+                        review_status
+                    )
+                    VALUES (
+                        :tag_id,
+                        :achievement_id,
+                        'tech_field',
+                        :code,
+                        true,
+                        1.0,
+                        'human',
+                        'approved'
+                    )
+                    ON CONFLICT (
+                        achievement_id, dimension, code
+                    ) DO UPDATE SET
+                        is_primary = true,
+                        confidence = 1.0,
+                        method = 'human',
+                        review_status = 'approved'
+                """),
+                {
+                    "tag_id": f"tag_{uuid4().hex[:12]}",
+                    "achievement_id": achievement_id,
+                    "code": request.primary_tech_field,
+                },
+            )
+
+        # Correct TRL without discarding existing extraction data.
+        if trl_changed:
+            if extraction is not None:
+                db.execute(
+                    text("""
+                        UPDATE achievement_extraction
+                        SET trl = :trl,
+                            review_status = 'approved'
+                        WHERE achievement_id = :achievement_id
+                    """),
+                    {
+                        "achievement_id": achievement_id,
+                        "trl": request.trl,
+                    },
+                )
+            else:
+                _save_achievement_extraction(
+                    db=db,
+                    achievement_id=achievement_id,
+                    record={
+                        "dataset_version": record["dataset_version"],
+                        "trl": None,
+                        "key_metrics": [],
+                    },
+                    changed={"trl": request.trl},
+                    provenance="admin_review",
+                )
+
+                db.execute(
+                    text("""
+                        UPDATE achievement_extraction
+                        SET review_status = 'approved'
+                        WHERE achievement_id = :achievement_id
+                    """),
+                    {"achievement_id": achievement_id},
+                )
+
+        # Invalidate existing matches only when matching inputs change.
+        if field_changed or trl_changed:
+            db.execute(
+                text("""
+                    UPDATE match_score
+                    SET is_stale = true
+                    WHERE achievement_id = :achievement_id
+                """),
+                {"achievement_id": achievement_id},
+            )
+
+            # Queue recalculation for published achievements.
+            if record["publisher_user_id"] is not None:
+                run_id = f"run_{uuid4().hex}"
+
+                insert_match_dispatch(
+                    db=db,
+                    run_id=run_id,
+                    object_type="achievement",
+                    object_id=achievement_id,
+                    user_id=record["publisher_user_id"],
+                )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    # Dispatch after committing the review and task record.
+    if run_id is not None:
+        submit_matching_job(db, run_id)
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "achievement_id": achievement_id,
+            "review_status": request.review_status,
+            "reviewed_by": user["user_id"],
+            "reviewed_at": audit["reviewed_at"],
+            "review_note": request.review_note,
+            "primary_tech_field": (
+                request.primary_tech_field
+                if request.primary_tech_field is not None
+                else previous_field
+            ),
+            "trl": (
+                request.trl
+                if request.trl is not None
+                else previous_trl
+            ),
+            "run_id": run_id,
         },
     }
