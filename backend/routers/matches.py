@@ -10,6 +10,7 @@
 # 6. 支持查询当前用户对指定匹配的反馈，未提交时返回 null
 # 7. 支持按更新时间倒序分页查询当前用户的历史反馈
 # 8. 严格从 JWT 获取用户身份，防止越权读取或提交反馈
+# 9. 支持导出匹配评估单 Markdown，包含评分、指标、证据及风险缓释建议
 #
 # 数据来源：match_score、achievement、demand、enterprise、
 #           achievement_tag、achievement_text、achievement_extraction、
@@ -21,12 +22,14 @@
 #   POST /api/v1/matches/{match_id}/feedback
 #   GET  /api/v1/matches/{match_id}/feedback
 #   GET  /api/v1/feedback/mine
+#   GET  /api/v1/matches/{match_id}/export
 # ============================================================
 
 import json
 from uuid import uuid4
 from datetime import datetime
 from typing import Any, Literal
+import re
 
 from backend.auth import ErrorResponse, get_current_user
 from backend.database import get_db
@@ -113,6 +116,179 @@ class MatchDetailResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: MatchDetail
+
+
+class MatchExportData(BaseModel):
+    filename: str
+    content_type: str = "text/markdown; charset=utf-8"
+    markdown: str
+
+
+class MatchExportResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: MatchExportData
+
+
+
+# ---------- S-19: Match evaluation report helpers ----------
+
+EXPORT_MISSING = "待精排/暂缺"
+
+
+def export_text(value: Any) -> str:
+    """Format report values and redact obvious contact information."""
+    if value is None or value == "":
+        return EXPORT_MISSING
+
+    value = str(value)
+
+    # Prevent obvious email addresses and phone numbers from
+    # appearing in report fields or source snippets.
+    value = re.sub(
+        r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
+        "[已隐藏邮箱]",
+        value,
+    )
+    value = re.sub(
+        r"(?<!\w)(?:\+?\d[\d\s().-]{6,}\d)(?!\w)",
+        "[已隐藏电话]",
+        value,
+    )
+    return value.replace("|", r"\|").replace("\n", " ")
+
+
+def export_score(value: Any) -> str:
+    if value is None:
+        return EXPORT_MISSING
+    return f"{float(value):.2f}"
+
+
+def render_match_report(
+    match: dict,
+    ranking: Literal["default", "reranker"],
+) -> str:
+    """Build a Markdown report from a complete match detail."""
+    achievement = match["achievement_summary"]
+    demand = match["demand_summary"]
+    evidence = match.get("evidence") or {}
+    risk = match.get("risk") or {}
+
+    lines = [
+        "# 产学研对接匹配评估单",
+        "",
+        f"- 匹配编号：{export_text(match['match_id'])}",
+        f"- 成果：{export_text(achievement.get('title_original'))}",
+        f"- 企业需求：{export_text(demand.get('title'))}",
+        f"- 排序模式：{ranking}",
+        f"- 匹配状态：{'待重算' if match.get('is_stale') else '有效'}",
+        "",
+        "## 一、匹配评分",
+        "",
+        "| 评分维度 | 分数 |",
+        "| --- | ---: |",
+        f"| 综合匹配分数 | {export_score(match.get('total_score'))} |",
+        f"| 技术标签分数 | {export_score(match.get('tag_score'))} |",
+        f"| 语义匹配分数 | {export_score(match.get('semantic_score'))} |",
+        f"| LLM 精排分数 | {export_score(match.get('llm_score'))} |",
+        f"| Reranker 分数 | {export_score(match.get('reranker_score'))} |",
+        "",
+        "## 二、推荐理由",
+        "",
+        export_text(match.get("reason")),
+        "",
+        "## 三、量化指标对照",
+        "",
+        "| 指标 | 成果指标值 | 需求要求 | 单位 | 是否满足 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+
+    metrics = evidence.get("metric_matches") or []
+
+    if metrics:
+        for metric in metrics:
+            matched = metric.get("matched")
+            status = (
+                EXPORT_MISSING if matched is None
+                else "是" if matched else "否"
+            )
+            lines.append(
+                "| "
+                + " | ".join([
+                    export_text(metric.get("name")),
+                    export_text(metric.get("achievement_value")),
+                    export_text(metric.get("required_value")),
+                    export_text(metric.get("unit")),
+                    status,
+                ])
+                + " |"
+            )
+    else:
+        lines.append(
+            f"| {EXPORT_MISSING} | {EXPORT_MISSING} | "
+            f"{EXPORT_MISSING} | {EXPORT_MISSING} | {EXPORT_MISSING} |"
+        )
+
+    lines.extend([
+        "",
+        "## 四、可追溯匹配证据",
+        "",
+    ])
+
+    snippets = evidence.get("snippets") or []
+
+    if snippets:
+        for snippet in snippets:
+            source = export_text(snippet.get("source_ref"))
+            content = export_text(snippet.get("text"))
+            lines.extend([
+                f"**来源：{source}**",
+                "",
+                f"> {content}",
+                "",
+            ])
+    else:
+        lines.extend([EXPORT_MISSING, ""])
+
+    lines.extend([
+        "## 五、四维风险评估",
+        "",
+        "| 风险维度 | 风险评分（1–5） | 说明 |",
+        "| --- | --- | --- |",
+    ])
+
+    for key, label in [
+        ("technical", "技术风险"),
+        ("market", "市场风险"),
+        ("ip", "知识产权风险"),
+        ("collaboration", "合作风险"),
+    ]:
+        item = risk.get(key) or {}
+        lines.append(
+            f"| {label} | {export_text(item.get('score'))} | "
+            f"{export_text(item.get('description'))} |"
+        )
+
+    overall = risk.get("overall") or {}
+
+    lines.extend([
+        "",
+        "## 六、综合风险与缓释建议",
+        "",
+        export_text(overall.get("summary")),
+        "",
+    ])
+
+    mitigations = overall.get("mitigation") or []
+
+    if mitigations:
+        lines.extend(
+            f"- {export_text(item)}" for item in mitigations
+        )
+    else:
+        lines.append(f"- {EXPORT_MISSING}")
+
+    return "\n".join(lines) + "\n"
 
 
 # ---------- S-19: Match feedback schemas ----------
@@ -519,6 +695,67 @@ def get_match(
         )[0],
     }
 
+
+# ---------- S-19: Export match evaluation report ----------
+
+@router.get(
+    "/matches/{match_id}/export",
+    response_model=MatchExportResponse,
+    summary="Export match evaluation report as Markdown",
+    responses={
+        404: {
+            "model": ErrorResponse,
+            "description": "Match not found",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Unsupported export format",
+        },
+    },
+)
+def export_match_report(
+    match_id: str,
+    export_format: Literal["markdown"] = Query(
+        default="markdown",
+        alias="format",
+    ),
+    ranking: Literal["default", "reranker"] = Query(
+        default="default"
+    ),
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    """
+    Export a structured Markdown evaluation report.
+
+    Reuses the existing public match-detail endpoint logic.
+    Missing reranker scores and P1 risk/evidence data are
+    displayed as placeholders rather than causing an error.
+    """
+    # Always retrieve the default detail. A missing reranker score
+    # must not cause the export to fail with HTTP 409.
+    detail = get_match(
+        match_id=match_id,
+        ranking="default",
+        db=db,
+    )["data"]
+
+    markdown = render_match_report(
+        match=detail,
+        ranking=ranking,
+    )
+
+    # Restrict the generated filename to safe characters.
+    safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", match_id)
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "filename": f"match_report_{safe_id}.md",
+            "content_type": "text/markdown; charset=utf-8",
+            "markdown": markdown,
+        },
+    }
 
 
 # ---------- S-19: Match feedback endpoint ----------
