@@ -4,10 +4,12 @@
 # 功能说明：
 # 1. 科研人员或企业用户可对成果与需求表达合作意向
 # 2. 验证身份、参与方及发布归属，阻止重复创建合作意向
-# 3. 支持合作意向列表查询、筛选及分页
-# 4. 仅允许适当的接收方确认或拒绝合作意向
-# 5. 确认且满足开放条件后返回模拟联系方式
-# 6. 使用统一 API 响应格式及错误处理规范
+# 3. 支持创建意向时填写可选附言（note，最多 300 字符）
+# 4. 支持合作意向列表查询、筛选及分页
+# 5. 在意向创建及列表响应中返回 note 与 closed_at 字段
+# 6. 仅允许适当的接收方确认或拒绝合作意向
+# 7. 确认且满足开放条件后返回模拟联系方式
+# 8. 使用统一 API 响应格式及错误处理规范
 #
 # 状态流转：expressed -> confirmed / declined
 # 数据来源：intent、achievement、demand、match_score
@@ -56,6 +58,7 @@ class IntentCreateRequest(BaseModel):
 
     achievement_id: str = Field(min_length=1)
     demand_id: str = Field(min_length=1)
+    note: str | None = Field(default=None, max_length=300)
 
 
 class IntentData(BaseModel):
@@ -70,6 +73,9 @@ class IntentData(BaseModel):
 
     achievement_title: str
     demand_title: str
+
+    note: str | None = None
+    closed_at: datetime | None = None
 
     created_at: datetime
     updated_at: datetime
@@ -229,6 +235,8 @@ def get_intent(
                 i.initiator_user_id,
                 i.status,
                 i.contact_revealed,
+                i.note,
+                i.closed_at,
                 i.created_at,
                 i.updated_at,
 
@@ -366,6 +374,7 @@ def create_intent(
                     initiator_user_id,
                     status,
                     contact_revealed,
+                    note,
                     created_at,
                     updated_at
                 )
@@ -376,6 +385,7 @@ def create_intent(
                     :initiator_user_id,
                     'expressed',
                     false,
+                    :note,
                     now(),
                     now()
                 )
@@ -385,6 +395,7 @@ def create_intent(
                 "achievement_id": request.achievement_id,
                 "demand_id": request.demand_id,
                 "initiator_user_id": user["user_id"],
+                "note": request.note,
             },
         )
 
@@ -507,6 +518,8 @@ def list_intents(
                 i.initiator_user_id,
                 i.status,
                 i.contact_revealed,
+                i.note,
+                i.closed_at,
                 i.created_at,
                 i.updated_at,
 
