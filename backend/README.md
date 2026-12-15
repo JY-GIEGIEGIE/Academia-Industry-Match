@@ -1,9 +1,9 @@
-# S-11 后端 API 开发与运行说明
+# 后端 API 开发与运行说明
 
 > 项目：技术转化智能匹配与产学研对接系统（课题 7，G04）
 > 版本：v0.3.0
-> 日期：2026-12-12
-> 状态：S-19 认证、自由新建、DOI/PDF 导入、本人编辑、匹配重入队及任务进度查询 API 已实现；Mock 测试持续补充，真实数据库与匹配 Worker 端到端联调待验收。历史真实 HTTP 冒烟测试 176 PASS / 0 FAIL / 0 SKIP
+> 日期：2026-12-15
+> 状态：S-19 业务 API（认证、新建/编辑、导入、检索/导出、反馈、意向、管理审核与运维）已在 BE1 功能分支实现；自动化及真实数据库/Worker 端到端联调结果待最终确认。历史真实 HTTP 冒烟测试 176 PASS / 0 FAIL / 0 SKIP（2026-11-29 基线，非 S-19 验收结果）。
 > 负责人：朱柔璇（BE1）
 
 ## 1. 项目概述
@@ -39,10 +39,11 @@
 - 发布成功后投递 Celery 匹配任务。
 - 查询匹配结果及异步任务状态。
 - 支持匹配任务投递失败后的安全重试。
-- 支持合作意向创建、查询、确认、拒绝及模拟联系人访问。
+- 支持合作意向创建、查询、确认、拒绝、关闭、未读计数及基于演示/真实账号类型的联系人披露。
 - 统一业务接口的响应格式及异常处理。
 - S-19 扩展注册、资料查询与修改、密码修改及管理员权限；实现自由新建成果/需求、DOI/OpenAlex 与 PDF/LLM 元数据导入、本人记录编辑、旧匹配置为 stale 与重新投递匹配任务。
 - 任务状态 API 新增 `step`、`progress`、`step_message` 响应字段。Worker 实时进度写入、最新数据库内容的重新向量化及重算仍需与匹配任务负责人联调。
+- S-19 新增公开检索筛选、匹配 Markdown 评估单导出、持久化反馈及管理员审核/监控接口；其中管理员重试依赖 BE2 的 `retry_of` 传递支持，部分成功任务的实质重算行为依赖 S-18。
 
 ## 2. 项目结构
 
@@ -67,8 +68,9 @@ backend/
     ├── taxonomy.py             # 分类字典
     ├── matches.py              # 匹配结果查询
     ├── publishing.py           # 成果及需求发布
-    ├── pipeline_runs.py        # 任务状态查询及重试
-    └── intents.py              # 合作意向管理
+    ├── pipeline_runs.py        # 任务状态查询及投递失败重试
+    ├── intents.py              # 合作意向管理
+    └── admin.py                # S-19 管理审核、任务监控及 Reranker 状态
 ```
 
 相关文件：
@@ -309,7 +311,7 @@ S-19 注册请求包含 `username`、`password`、`role`、`display_name`、`org
 
 需求列表支持技术领域、TRL、地区、业务状态、合作方式及发布状态等筛选。
 
-发布状态筛选支持 `all`、`unpublished` 和 `mine`。
+发布状态筛选支持 `all`、`unpublished`、`published` 和 `mine`。S-19 扩展成果列表的 `cooperation_mode`、`review_status` 与 `trl_min`/`trl_max`，以及需求列表的 `keyword`、`trl_min`/`trl_max`；实际可用参数以 OpenAPI 为准。
 
 S-19 DOI/PDF 导入接口返回**预填草案，不直接写入业务数据库、不触发匹配**。DOI 接口支持常见 DOI 格式规范化、OpenAlex 查询与摘要重建；无效 DOI 返回 422，记录不存在返回 404，上游服务错误返回 502。PDF 接口采用 `multipart/form-data` 的 `file` 字段，限制 **10 MiB（10 × 1024 × 1024 字节）**，检查 MIME、文件名、PDF 文件头及可提取文本；仅提取前 3 页，随后通过现有 DashScope 客户端生成标题、摘要及可选技术领域、TRL、技术指标建议。非 PDF 返回 415，超限返回 413，空文件/损坏/加密/可提取文本不足返回 422，上游 LLM 失败返回 502。实际调用需配置 `.env` 中的 `DASHSCOPE_API_KEY`，自动化测试使用 Mock 避免消耗 API 调用额度。
 
@@ -349,7 +351,10 @@ OpenAlex DOI 导入支持通过 `OPENALEX_MAILTO` 配置联系邮箱（可选）
 | GET | `/demands/{demand_id}/matches` | 查询需求匹配的科研成果 | 既有接口 |
 | GET | `/achievements/{achievement_id}/matches` | 查询成果匹配的企业需求 | 既有接口 |
 | GET | `/matches/{match_id}` | 查询完整匹配详情 | 既有接口 |
-| POST | `/matches/{match_id}/feedback` | 提交匹配评价（JWT） | **S-19 骨架** |
+| GET | `/matches/{match_id}/export` | 导出 Markdown 格式评估单（`format=markdown`） | **S-19 已实现** |
+| POST | `/matches/{match_id}/feedback` | 提交或更新匹配评价（JWT） | **S-19 已实现** |
+| GET | `/matches/{match_id}/feedback` | 查询本人对该匹配的反馈（JWT） | **S-19 已实现** |
+| GET | `/feedback/mine` | 分页查询本人反馈历史（JWT） | **S-19 已实现** |
 
 列表接口支持：
 
@@ -364,7 +369,9 @@ OpenAlex DOI 导入支持通过 `OPENALEX_MAILTO` 配置联系邮箱（可选）
 
 > 匹配引擎（`backend/tasks.py` 的 Celery Worker）已从「读取 `data/processed/*.jsonl`」迁移为「直接从 PostgreSQL（含 pgvector）加载目标与异侧全量数据」，运行时不再依赖 `data/processed` 目录；Worker 容器无需挂载或维护该数据目录。
 
-S-19 反馈请求包含 `rating`（`useful` / `neutral` / `irrelevant`）、不重复的枚举数组 `reason_tags` 和可选 `comment`（最多 300 字）。目前仅校验 JWT 与请求数据，尚未持久化反馈，合法请求返回 `503 / 50301`。
+S-19 反馈请求包含 `rating`（`useful` / `neutral` / `irrelevant`）、不重复的枚举数组 `reason_tags` 和可选 `comment`（最多 300 字）。反馈通过 `match_feedback` 持久化：同一用户对同一匹配采用 `ON CONFLICT (match_id, user_id) DO UPDATE` 幂等更新；用户 ID 由 JWT 提取。所有已登录用户均可为存在的匹配提交反馈；不存在的 `match_id` 返回 404。`GET /matches/{match_id}/feedback` 无本人记录时返回 `data: null`；`GET /feedback/mine` 返回 `{items, pagination}`，支持 `page` / `page_size`。
+
+匹配评估单导出接口 `GET /matches/{match_id}/export?format=markdown` 以统一响应信封返回 `filename`、`content_type`、`markdown`；缺失 Reranker 分数或 P1 证据时使用占位内容，不因此拒绝导出。不支持的导出格式返回 422。
 
 ## 5. 发布与异步匹配
 
@@ -518,7 +525,10 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 | GET | `/intents` | 查询合作意向列表 |
 | POST | `/intents/{intent_id}/confirm` | 确认合作意向 |
 | POST | `/intents/{intent_id}/decline` | 拒绝合作意向 |
-| GET | `/intents/{intent_id}/contact` | 获取模拟联系人 |
+| POST | `/intents/{intent_id}/close` | 关闭尚处于 `expressed` 状态的合作意向 |
+| GET | `/intents/unread-count` | 查询当前用户收到且待确认的意向数量 |
+| GET | `/intents/{intent_id}/contact` | 确认后按账号类型获取真实或模拟联系人 |
+
 
 所有合作意向接口均需要 JWT 认证，并根据业务双方的参与关系执行权限检查。
 
@@ -529,9 +539,12 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 ```json
 {
   "achievement_id": "ach_openalex_W4200428349",
-  "demand_id": "dem_005"
+  "demand_id": "dem_005",
+  "note": "希望进一步了解合作可行性"
 }
 ```
+
+其中 `note` 为可选附言，最多 300 字。
 
 创建合作意向要求成果与需求均已发布，并且操作者为相关业务记录的参与方。
 
@@ -548,9 +561,11 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 
 只有处于 `expressed` 状态的合作意向允许确认或拒绝，已经完成状态变更的合作意向不能重复确认。
 
-### 6.3 模拟联系人
+`POST /intents/{intent_id}/close` 仅允许对 `expressed` 意向执行关闭操作，成功后状态为 `closed`，记录 `closed_at` 并撤销联系方式披露。`GET /intents/unread-count` 返回 `{ "pending_confirm_count": N }`，只统计当前用户收到、尚未处理的意向，不含本人发起的意向。
 
-只有已确认合作且已开放联系方式的业务双方可以查询联系人。
+### 6.3 联系方式披露（真实账号与演示账号）
+
+只有已确认合作且已开放联系方式的业务双方可以查询联系人。演示账号返回模拟联系人信息，真实账号返回注册资料中的联系人姓名、所属机构、邮箱和电话；两个参与方分别根据各自的 `is_demo` 标记决定是否模拟。
 
 返回数据包含：
 
@@ -572,7 +587,24 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 
 以上为联系人数据字段示例。实际接口响应还包含 `code`、`message`、`data` 及合作状态等字段。
 
-联系人均为模拟数据，不代表真实个人联系方式。
+以上是两端均为演示账号的响应示例，联系人均为模拟数据，不代表真实个人联系方式。真实账号返回实际保存的联系方式；响应顶层 `is_simulated` 仅在双方均为演示账号时为 `true`。
+
+### 6.4 管理审核与运维监控（S-19）
+
+管理员路由统一要求 `role=admin`；未认证返回 `40101`，非管理员返回 `40301`。以下路径均以 `/api/v1` 为前缀：
+
+| 方法 | 路径 | 功能 |
+|---|---|---|
+| GET | `/admin/overview` | 成果、需求、匹配、意向、反馈及近 24 小时任务统计 |
+| GET | `/admin/review-queue` | 审核队列与状态筛选、分页 |
+| POST | `/admin/achievements/{achievement_id}/review` | 审核成果及可选修正主技术方向、TRL；记录审核人/时间 |
+| GET | `/admin/pipeline-runs` | 按状态分页查询任务与脱敏后的投递错误摘要 |
+| POST | `/admin/pipeline-runs/{run_id}/retry` | 对 `failed` / `partial` 任务创建新的 run ID 并重投，返回 HTTP 202 |
+| GET | `/admin/reranker/status` | 查询 Reranker 开关、模型标识/版本和离线评测摘要 |
+
+管理员重试**不同于** §5.3 的发布者投递失败重试：它针对已执行且状态为 `failed` / `partial` 的任务，必须创建新的 `run_id`，并由 Worker 在新任务 `pipeline_run.config.retry_of` 中记录原任务 ID；原任务记录保持不变。该能力需与 BE2 `retry_of` 接口及 S-18 的 `partial` 重算逻辑联调。
+
+Reranker 状态接口不会暴露模型的服务器绝对路径；缺少本地指标文件时 `offline_evaluation` 为 `null`。S-22 尚未确定反馈重训结果格式，因此当前 `feedback_retraining` 固定为 `null`，待 AI/PM 确定数据源后再对接。
 
 ## 7. 响应格式与错误处理
 
@@ -632,7 +664,7 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 
 自动化 pytest 用例通过 `tests/conftest.py` 提供仅供 Mock 测试的 `DATABASE_URL` 和 `JWT_SECRET` 默认占位值；不需要创建名为 `s2_mvp_ci_tests` 的数据库。API 运行、真实 HTTP 冒烟和数据库集成测试则必须使用实际可访问的开发数据库。Mock 用例不验证数据库表结构、SQL 执行或迁移是否已应用。
 
-S-19 自动化用例覆盖注册、企业档案关联、个人资料、密码修改、管理员权限、成果/需求创建、DOI/PDF 导入异常与字段清洗、PUT 编辑、旧匹配失效与任务投递、任务进度响应字段，以及静态 `/create`、`/import` 路由优先级。主要使用 Mock 数据库与 Celery，不访问真实 OpenAlex、DashScope、PostgreSQL 或 Redis。
+S-19 自动化用例覆盖注册、企业档案关联、个人资料、密码修改、管理员权限、成果/需求创建、DOI/PDF 导入异常与字段清洗、PUT 编辑、旧匹配失效与任务投递、任务进度响应字段、公开检索与导出、反馈及合作意向扩展、管理员审核与运维接口，以及静态 `/create`、`/import` 路由优先级。主要使用 Mock 数据库与 Celery，不访问真实 OpenAlex、DashScope、PostgreSQL 或 Redis。
 
 可单独运行以下用例：
 
@@ -641,6 +673,8 @@ S-19 自动化用例覆盖注册、企业档案关联、个人资料、密码修
   tests/test_publishing_edit.py tests/test_pipeline_runs_progress.py \\
   tests/test_api_contract.py tests/test_match_dispatch.py -v
 ```
+
+新增 S-19 接口可按 `python -m pytest -q tests/test_match_feedback_post.py tests/test_match_feedback_get.py tests/test_match_feedback_mine.py tests/test_admin_review_queue.py tests/test_admin_achievement_review.py tests/test_admin_overview.py tests/test_admin_pipeline_runs.py tests/test_admin_pipeline_retry.py tests/test_admin_reranker_status.py` 运行专项单测；完整回归仍需执行 `python -m pytest -q`。
 
 **最新测试执行状态以本分支实际 pytest 输出为准；下方 2026-11-29 的通过数和覆盖率为历史基线，不代表 S-19 新增端点已通过真实数据库集成验收。**
 
@@ -809,6 +843,8 @@ docker compose ps
 - Redis 实际断连后的故障注入与恢复流程。
 - 并发任务投递及重复执行保护。
 - 更大数据量下的性能与稳定性。
+- S-19 管理员派生重试需在 PR #58 的 `retry_of` 参数接入后进行真实 Worker 联调；`partial` 重跑可能因既有非 stale 匹配被跳过，需 S-18 修正或确认。
+- S-22 反馈重训评估尚无确定的输出格式，管理员 Reranker 状态接口暂返回 `feedback_retraining: null`。
 
 其中部分业务逻辑已有单元或模拟 API 测试覆盖。真实故障注入及并发场景可在后续系统集成验收中补充。
 
@@ -832,3 +868,4 @@ docker compose ps
 | v0.3.0（2026-12-10） | 在原 S-11 文档对应章节补充 S-19 六条产品 API 骨架、权限与错误处理；明确既有存量绑定接口保持兼容，以及业务实现尚未完成。 | 朱柔璇（BE1） |
 | v0.3.0（2026-12-12） | 更新 S-19 认证、个人资料、密码修改、自由新建、DOI/PDF 导入、本人编辑、匹配重新投递及任务进度查询的实现说明；补充测试命令与 Worker/真实数据库联调限制，不改写历史冒烟和覆盖率数据。 | S-19 后端开发 |
 | v0.3.0（2026-12-12，评审修订） | 同步评审后的口径：编辑字段白名单与 `/create` 对齐、无实际变化不置 stale 不重算、`cooperation_modes` 归入核心匹配字段、主标签改降级+提升、新建可选字段落库、进度仅对已初始化任务归一为 `done`。 | 贾越（PM） |
+| v0.3.0（2026-12-15） | 仅补充检索、导出、反馈、合作意向扩展、管理员六项 API 的实际实现及测试入口；记录 PR #58、S-18 和 S-22 联调依赖，不改动原有运行说明或历史测试数据。 | 朱柔璇（BE1） |
