@@ -6,17 +6,22 @@
 # 2. 支持默认 B2/P1 与可选 reranker 分数的排序和展示
 # 3. 根据 match_id 返回匹配详情、风险、证据及模型版本
 # 4. 聚合成果与需求摘要，保留 B2 回退结果中的空 risk/evidence
-# 5. 提供匹配反馈接口请求校验骨架；反馈持久化仍未实现（503）
+# 5. 支持已认证用户提交或更新匹配反馈，校验评分、原因标签及评论
+# 6. 通过 PostgreSQL UPSERT 保证同一用户对同一匹配的反馈幂等更新
+# 7. 保留反馈创建时间，更新反馈内容及最后修改时间
 #
 # 数据来源：match_score、achievement、demand、enterprise、
-#           achievement_tag、achievement_text、achievement_extraction
+#           achievement_tag、achievement_text、achievement_extraction、
+#           match_feedback
 # 接口：
 #   GET  /api/v1/demands/{demand_id}/matches
 #   GET  /api/v1/achievements/{achievement_id}/matches
 #   GET  /api/v1/matches/{match_id}
-#   POST /api/v1/matches/{match_id}/feedback（未实现）
+#   POST /api/v1/matches/{match_id}/feedback
 # ============================================================
 
+import json
+from uuid import uuid4
 from datetime import datetime
 from typing import Any, Literal
 
@@ -495,6 +500,7 @@ def get_match(
     }
 
 
+
 # ---------- S-19: Match feedback endpoint ----------
 
 @router.post(
@@ -502,36 +508,98 @@ def get_match(
     response_model=MatchFeedbackResponse,
     summary="Submit or update match feedback",
     responses={
-        401: {
-            "model": ErrorResponse,
-            "description": "Authentication required",
-        },
-        404: {
-            "model": ErrorResponse,
-            "description": "Match not found",
-        },
-        422: {
-            "model": ErrorResponse,
-            "description": "Invalid feedback data",
-        },
-        503: {
-            "model": ErrorResponse,
-            "description": "Feedback submission not yet available",
-        },
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        404: {"model": ErrorResponse, "description": "Match not found"},
+        422: {"model": ErrorResponse, "description": "Invalid feedback data"},
     },
 )
 def submit_match_feedback(
     match_id: str,
     request: MatchFeedbackRequest,
     user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),  # noqa: B008
 ):
-    """
-    Submit or update feedback for a matching result.
 
-    S-19 initial API skeleton.
-    Database persistence and upsert logic are not implemented yet.
     """
-    raise HTTPException(
-        status_code=503,
-        detail="Match feedback not yet available",
-    )
+    Submit or update feedback for an existing matching result.
+
+    All authenticated users may submit feedback. The user ID is
+    obtained from JWT authentication, never from the request body.
+    PostgreSQL UPSERT preserves feedback_id and created_at when
+    updating an existing record.
+    """
+
+    user_id = user["user_id"]
+
+    try:
+        row = db.execute(
+            text("""
+                INSERT INTO match_feedback (
+                    feedback_id,
+                    match_id,
+                    user_id,
+                    rating,
+                    reason_tags,
+                    comment
+                )
+                SELECT
+                    :feedback_id,
+                    m.match_id,
+                    :user_id,
+                    :rating,
+                    CAST(:reason_tags AS jsonb),
+                    :comment
+                FROM match_score AS m
+                WHERE m.match_id = :match_id
+
+                ON CONFLICT (match_id, user_id)
+                DO UPDATE SET
+                    rating = EXCLUDED.rating,
+                    reason_tags = EXCLUDED.reason_tags,
+                    comment = EXCLUDED.comment,
+                    updated_at = now()
+
+                RETURNING
+                    feedback_id,
+                    match_id,
+                    user_id,
+                    rating,
+                    reason_tags,
+                    comment,
+                    created_at,
+                    updated_at
+            """),
+            {
+                "feedback_id": f"fb_{uuid4().hex[:12]}",
+                "match_id": match_id,
+                "user_id": user_id,
+                "rating": request.rating,
+                "reason_tags": json.dumps(request.reason_tags),
+                "comment": request.comment,
+            },
+        ).mappings().first()
+
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Match not found",
+            )
+
+        data = dict(row)
+
+        if isinstance(data.get("reason_tags"), str):
+            data["reason_tags"] = json.loads(
+                data["reason_tags"]
+            )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": data,
+    }
