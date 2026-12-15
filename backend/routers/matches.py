@@ -1,3 +1,4 @@
+
 # ============================================================
 # 成果与企业需求匹配结果查询及反馈 API（v0.3.0）
 #
@@ -6,9 +7,9 @@
 # 2. 支持默认 B2/P1 与可选 reranker 分数的排序和展示
 # 3. 根据 match_id 返回匹配详情、风险、证据及模型版本
 # 4. 聚合成果与需求摘要，保留 B2 回退结果中的空 risk/evidence
-# 5. 支持已认证用户提交或更新匹配反馈，校验评分、原因标签及评论
-# 6. 通过 PostgreSQL UPSERT 保证同一用户对同一匹配的反馈幂等更新
-# 7. 保留反馈创建时间，更新反馈内容及最后修改时间
+# 5. 支持已认证用户提交或幂等更新匹配反馈
+# 6. 支持查询当前用户对指定匹配的反馈，未提交时返回 null
+# 7. 严格从 JWT 获取用户身份，防止越权读取或提交反馈
 #
 # 数据来源：match_score、achievement、demand、enterprise、
 #           achievement_tag、achievement_text、achievement_extraction、
@@ -18,6 +19,7 @@
 #   GET  /api/v1/achievements/{achievement_id}/matches
 #   GET  /api/v1/matches/{match_id}
 #   POST /api/v1/matches/{match_id}/feedback
+#   GET  /api/v1/matches/{match_id}/feedback
 # ============================================================
 
 import json
@@ -169,6 +171,12 @@ class MatchFeedbackResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: MatchFeedbackData
+
+
+class MatchFeedbackOptionalResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: MatchFeedbackData | None = None
 
 
 # ---------- Matching fields ----------
@@ -597,6 +605,82 @@ def submit_match_feedback(
     except Exception:
         db.rollback()
         raise
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": data,
+    }
+
+
+# ---------- S-19: Get current user's match feedback ----------
+
+@router.get(
+    "/matches/{match_id}/feedback",
+    response_model=MatchFeedbackOptionalResponse,
+    summary="Get current user's match feedback",
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
+        404: {
+            "model": ErrorResponse,
+            "description": "Match not found",
+        },
+    },
+)
+def get_match_feedback(
+    match_id: str,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    """
+    Retrieve the authenticated user's feedback for a matching result.
+
+    Return 404 if the match does not exist, or data=null if the
+    match exists but the current user has not submitted feedback.
+    Feedback belonging to other users is never returned.
+    """
+    # 1. Check whether the matching result exists.
+    exists = db.execute(
+        text("""
+            SELECT 1
+            FROM match_score
+            WHERE match_id = :match_id
+        """),
+        {"match_id": match_id},
+    ).first()
+
+    if exists is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Match not found",
+        )
+
+    # 2. Retrieve feedback belonging only to the current user.
+    row = db.execute(
+        text("""
+            SELECT
+                feedback_id,
+                match_id,
+                user_id,
+                rating,
+                reason_tags,
+                comment,
+                created_at,
+                updated_at
+            FROM match_feedback
+            WHERE match_id = :match_id
+              AND user_id = :user_id
+        """),
+        {
+            "match_id": match_id,
+            "user_id": user["user_id"],
+        },
+    ).mappings().first()
+
+    data = dict(row) if row is not None else None
 
     return {
         "code": 0,
