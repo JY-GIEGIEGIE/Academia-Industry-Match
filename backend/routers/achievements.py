@@ -3,9 +3,9 @@
 #
 # 功能说明：
 # 1. 提供科研成果列表与详情查询接口
-# 2. 支持技术领域、发表年份、TRL 及关键词筛选
-# 3. 支持发布状态筛选（all / unpublished / mine）及分页查询
-# 4. 聚合成果标签、技术成熟度、中文能力画像和抽取结果
+# 2. 支持技术领域、合作模式、发表年份、TRL 及关键词筛选
+# 3. 支持发布状态（all/unpublished/published/mine）及审核状态筛选
+# 4. 公开检索仅展示 approved/pending 已发布成果，排除 rejected
 # 5. 保留原始摘要与证据信息，未知 TRL 不得填充为 0
 # 6. 保留既有 API 响应结构，兼容新增自由发布的记录
 #
@@ -257,8 +257,12 @@ def list_achievements(
     trl_max: int | None = Query(default=None, ge=1, le=9),
     keyword: str | None = None,
     publication_status: Literal[
-        "all", "unpublished", "mine"
+        "all", "unpublished", "published", "mine"
     ] = "all",
+    cooperation_mode: str | None = None,
+    review_status: Literal[
+        "approved", "pending", "needs_review", "rejected"
+    ] | None = None,
     credentials: HTTPAuthorizationCredentials | None = Depends(security),
     db: Session = Depends(get_db),
 ):
@@ -275,8 +279,16 @@ def list_achievements(
     conditions = []
     params = {}
 
+    # 发布状态及审核可见性控制
     if publication_status == "unpublished":
         conditions.append("a.publisher_user_id IS NULL")
+
+    elif publication_status == "published":
+        conditions.append("a.publisher_user_id IS NOT NULL")
+        conditions.append("a.published_at IS NOT NULL")
+        conditions.append(
+            "a.review_status IN ('approved', 'pending')"
+        )
 
     elif publication_status == "mine":
         user = get_current_user(
@@ -285,6 +297,27 @@ def list_achievements(
         )
         conditions.append("a.publisher_user_id = :user_id")
         params["user_id"] = user["user_id"]
+
+    # 非本人检索不得暴露被驳回的成果。
+    if publication_status not in ("mine", "published"):
+        conditions.append("a.review_status <> 'rejected'")
+
+    # 审核状态筛选必须与可见性约束同时生效。
+    if review_status is not None:
+        conditions.append("a.review_status = :review_status")
+        params["review_status"] = review_status
+
+    if cooperation_mode is not None:
+        conditions.append("""
+            EXISTS (
+                SELECT 1
+                FROM achievement_tag AS coop_filter
+                WHERE coop_filter.achievement_id = a.achievement_id
+                  AND coop_filter.dimension = 'cooperation_mode'
+                  AND coop_filter.code = :cooperation_mode
+            )
+        """)
+        params["cooperation_mode"] = cooperation_mode
 
     if tech_field is not None:
         conditions.append("""
