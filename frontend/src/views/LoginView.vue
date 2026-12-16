@@ -2,12 +2,14 @@
 import { reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { FormInstance, FormRules } from 'element-plus'
-import { ApiError } from '../api'
+import AccountDialog from '../components/AccountDialog.vue'
+import { ApiError, apiMode } from '../api'
 import { login } from '../auth'
 import { recommendationsRoute } from '../utils/recommendationsRoute'
 
 const route = useRoute()
 const router = useRouter()
+const registering = ref(false)
 const form = ref<FormInstance>()
 const credentials = reactive({ username: '', password: '' })
 const rules: FormRules<typeof credentials> = {
@@ -19,6 +21,7 @@ const error = ref('')
 const accounts = [
   { label: '科研用户', username: 'research_demo' },
   { label: '企业用户', username: 'enterprise_demo' },
+  ...(apiMode === 'http' ? [{ label: '管理员', username: 'admin_demo' }] : []),
 ]
 
 function selectAccount(username: string) {
@@ -50,7 +53,9 @@ async function submit() {
     if (!(await form.value.validate().catch(() => false))) return
     const user = await login(credentials.username.trim(), credentials.password)
     credentials.password = ''
-    await router.replace(redirectTarget() ?? recommendationsRoute(user.role))
+    await router.replace(
+      user.role === 'admin' ? '/admin' : (redirectTarget() ?? recommendationsRoute(user.role)),
+    )
   } catch (cause) {
     error.value = errorMessage(cause)
   } finally {
@@ -63,7 +68,11 @@ async function submit() {
   <section class="login-panel tool-panel" aria-labelledby="login-heading">
     <header>
       <h1 id="login-heading">登录</h1>
-      <p>课程演示账号，非真实用户体系。</p>
+      <p>
+        {{
+          apiMode === 'mock' ? '本地模拟仅支持演示账号。' : '使用个人账号登录，或选择下方演示账号。'
+        }}
+      </p>
     </header>
 
     <div class="account-options" role="group" aria-label="演示账号快捷填充">
@@ -109,7 +118,16 @@ async function submit() {
         />
       </el-form-item>
       <el-button type="primary" native-type="submit" :loading="submitting">登录</el-button>
+      <el-button v-if="apiMode === 'http'" :disabled="submitting" @click="registering = true"
+        >去注册</el-button
+      >
     </el-form>
+    <AccountDialog
+      v-if="registering"
+      register-mode
+      :redirect="redirectTarget()"
+      @close="registering = false"
+    />
   </section>
 </template>
 

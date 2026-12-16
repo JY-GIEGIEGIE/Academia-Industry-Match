@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, useId, watch } from 'vue'
-import { api } from '../api'
+import { apiMode, productApi, api } from '../api'
 import { auth } from '../auth'
 import { intentErrorMessage, useIntentActions } from '../composables/useIntentActions'
 import type { Achievement, Demand, Intent } from '../types'
@@ -9,6 +9,7 @@ import IntentContactCard from './IntentContactCard.vue'
 
 const props = defineProps<{ achievement: Achievement; demand: Demand; matchId: string }>()
 const headingId = useId()
+const note = ref('')
 const intent = ref<Intent | null>(null)
 const loading = ref(true)
 const loadError = ref('')
@@ -45,6 +46,7 @@ async function load() {
   const session = auth.token
   const context = scope.value
   const isCurrent = () => request === revision && context === scope.value && session === auth.token
+  note.value = ''
   intent.value = null
   loadError.value = ''
   actionError.value = ''
@@ -68,17 +70,28 @@ async function load() {
 
 function create() {
   if (!actions.value.canCreate) return
-  const payload = pair.value
+  const payload = { ...pair.value, note: note.value.trim() || undefined }
   return runIntentAction('create', scope.value, () => api.createIntent(payload), load)
 }
 
-function respond(action: 'confirm' | 'decline') {
+function respond(action: 'confirm' | 'decline' | 'close') {
   const id = intent.value?.intent_id
-  if (!id || !actions.value.canRespond) return
+  if (
+    !id ||
+    (action === 'close'
+      ? !actions.value.isParticipant || intent.value?.status !== 'expressed'
+      : !actions.value.canRespond)
+  )
+    return
   return runIntentAction(
     action,
     id,
-    () => (action === 'confirm' ? api.confirmIntent(id) : api.declineIntent(id)),
+    () =>
+      action === 'close'
+        ? productApi.closeIntent(id)
+        : action === 'confirm'
+          ? api.confirmIntent(id)
+          : api.declineIntent(id),
     load,
   )
 }
@@ -107,10 +120,19 @@ onScopeDispose(() => revision++)
 
       <template v-if="!intent">
         <div v-if="actions.canCreate" class="intent-actions">
+          <el-input
+            v-if="apiMode === 'http'"
+            v-model="note"
+            type="textarea"
+            placeholder="合作附言（选填）"
+            aria-label="合作附言"
+            maxlength="300"
+            show-word-limit
+          />
           <el-button type="primary" :loading="pending?.action === 'create'" @click="create">
             表达合作意向
           </el-button>
-          <p class="intent-note">双方确认后可查看演示联系方式。</p>
+          <p class="intent-note">双方确认后可查看联系方式。</p>
         </div>
         <p v-else-if="creationGuidance" class="intent-note">
           {{ creationGuidance.message }}
@@ -132,7 +154,7 @@ onScopeDispose(() => revision++)
             intentInitiatorText(auth.user.role, actions.isInitiator, intent.status)
           }}</span>
           <p v-if="intent.status === 'expressed' && actions.isInitiator" class="intent-note">
-            等待{{ otherParty }}登录确认后可查看演示联系方式。
+            等待{{ otherParty }}登录确认后可查看联系方式。
           </p>
           <p
             v-else-if="intent.status === 'declined' || intent.status === 'closed'"
@@ -147,6 +169,7 @@ onScopeDispose(() => revision++)
             暂不可查看联系方式（需双方确认且具访问权限）
           </p>
         </div>
+        <p v-if="intent.note" class="intent-note">附言：{{ intent.note }}</p>
         <div v-if="actions.canRespond" class="intent-actions">
           <el-button
             type="primary"
@@ -163,6 +186,11 @@ onScopeDispose(() => revision++)
             @click="respond('decline')"
             >拒绝意向</el-button
           >
+        </div>
+        <div v-if="apiMode === 'http' && actions.isParticipant && intent.status === 'expressed'">
+          <el-button :disabled="!!pending" @click="respond('close')">{{
+            actions.isInitiator ? '撤回意向' : '关闭意向'
+          }}</el-button>
         </div>
         <IntentContactCard v-if="actions.canRevealContact" :intent-id="intent.intent_id" />
       </template>

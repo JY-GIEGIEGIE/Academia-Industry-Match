@@ -19,7 +19,6 @@ export const apiMode =
   typeof import.meta.env !== 'undefined' && import.meta.env.VITE_API_MODE === 'mock'
     ? 'mock'
     : 'http'
+export const productApi = new HttpApi({ baseUrl: import.meta.env?.VITE_API_BASE_URL })
 export const api: ApiClient =
-  apiMode === 'mock'
-    ? new MockApi(undefined, undefined, getAccessToken)
-    : new HttpApi({ baseUrl: import.meta.env?.VITE_API_BASE_URL })
+  apiMode === 'mock' ? new MockApi(undefined, undefined, getAccessToken) : productApi

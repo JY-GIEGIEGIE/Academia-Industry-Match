@@ -5,6 +5,7 @@ import { catalog, loadCatalogObjects, loadObject, loadTaxonomy, label, labels } 
 import { api, ApiError, apiMode } from '../api'
 import { auth } from '../auth'
 import type { MatchSummary, Page, Perspective, Achievement, Demand } from '../types'
+import ResourcePool from '../components/ResourcePool.vue'
 import Icon from '../components/Icon.vue'
 import Score from '../components/Score.vue'
 const route = useRoute(),
@@ -18,6 +19,10 @@ const emptyPage: Page<MatchSummary> = {
 }
 const result = ref(emptyPage)
 const isMock = apiMode === 'mock'
+const browsing = computed(() => !isMock && route.query.mode === 'pool')
+const ranking = computed(() =>
+  !isMock && route.query.ranking === 'reranker' ? 'reranker' : 'default',
+)
 const current = ref<Achievement | Demand | null>(null)
 const view = computed<Perspective>(() => (auth.isResearcher ? 'research' : 'enterprise'))
 const objectLabel = computed(() => (auth.isResearcher ? '成果' : '需求'))
@@ -88,7 +93,7 @@ function selectState(event: Event) {
   update({ is_stale: (event.target as HTMLSelectElement).value })
 }
 function reset() {
-  update({ min_score: 0, is_stale: 'false' })
+  update({ ranking: 'default', min_score: 0, is_stale: 'false' })
 }
 function riskLabel(match: MatchSummary) {
   if (match.is_stale) return '风险待重算'
@@ -107,7 +112,7 @@ function detailQuery() {
 }
 async function load() {
   const request = ++revision
-  if (!auth.isAuthenticated || route.path !== '/recommendations') return
+  if (browsing.value || !auth.isAuthenticated || route.path !== '/recommendations') return
   busy.value = true
   error.value = ''
   try {
@@ -121,6 +126,7 @@ async function load() {
     const [list, object] = await Promise.all([
       api.getMatches(view.value, objectId.value, {
         page: page.value,
+        ranking: ranking.value,
         page_size: 3,
         min_score: minScore.value,
         is_stale: stale.value,
@@ -150,7 +156,25 @@ async function load() {
 watch([() => route.fullPath, () => auth.user?.user_id], load, { immediate: true })
 </script>
 <template>
-  <div class="recommendation-layout">
+  <div v-if="!isMock" class="action-row modes">
+    <el-radio-group
+      :model-value="browsing ? 'pool' : 'matches'"
+      aria-label="浏览模式"
+      @change="update({ mode: String($event) })"
+      ><el-radio-button value="matches">仅看匹配推荐</el-radio-button
+      ><el-radio-button value="pool">浏览资源池</el-radio-button></el-radio-group
+    >
+    <el-radio-group
+      v-if="!browsing"
+      :model-value="ranking"
+      aria-label="排序模式"
+      @change="update({ ranking: String($event) })"
+      ><el-radio-button value="default">默认规则+向量</el-radio-button
+      ><el-radio-button value="reranker">领域重排模型</el-radio-button></el-radio-group
+    >
+  </div>
+  <ResourcePool v-if="browsing" />
+  <div v-else class="recommendation-layout">
     <aside class="context-panel">
       <button
         class="mobile-context-toggle"
@@ -189,7 +213,7 @@ watch([() => route.fullPath, () => auth.user?.user_id], load, { immediate: true 
           <p>{{ currentDemand.pain_point }}</p>
           <dl class="context-facts">
             <div>
-              <dt>企业化名</dt>
+              <dt>企业名称</dt>
               <dd>{{ currentDemand.enterprise.display_name }}</dd>
             </div>
             <div>
@@ -207,7 +231,9 @@ watch([() => route.fullPath, () => auth.user?.user_id], load, { immediate: true 
           </dl>
         </div>
         <div v-else-if="currentAchievement" class="context-summary">
-          <span class="data-label">真实论文</span>
+          <span class="data-label">{{
+            currentAchievement.source === 'openalex' ? '公开文献' : '用户成果'
+          }}</span>
           <el-tag
             v-if="currentAchievement.review_status === 'needs_review'"
             type="warning"
@@ -297,7 +323,10 @@ watch([() => route.fullPath, () => auth.user?.user_id], load, { immediate: true 
       </div>
       <div v-else-if="!result.items.length" class="empty-state">
         <h2>没有符合条件的{{ targetLabel }}</h2>
-        <p>试着降低最低适配度，或切换当前{{ objectLabel }}与结果状态。</p>
+        <p v-if="ranking === 'reranker'">
+          仅显示已有重排分数的结果，可切换到默认排序查看其他匹配。
+        </p>
+        <p v-else>试着降低最低适配度，或切换当前{{ objectLabel }}与结果状态。</p>
         <button class="primary-button" @click="reset">重置筛选</button>
       </div>
       <template v-else>
@@ -327,7 +356,13 @@ watch([() => route.fullPath, () => auth.user?.user_id], load, { immediate: true 
                   {{ label('enterprise_size', match.demand_summary.enterprise.size) }}
                 </span>
                 <span class="data-label">{{
-                  view === 'enterprise' ? '真实论文' : '模拟需求'
+                  view === 'enterprise'
+                    ? match.achievement_summary.source === 'openalex'
+                      ? '公开文献'
+                      : '用户成果'
+                    : match.demand_summary.is_simulated
+                      ? '模拟需求'
+                      : '企业发布'
                 }}</span>
               </div>
               <h2>
@@ -354,7 +389,10 @@ watch([() => route.fullPath, () => auth.user?.user_id], load, { immediate: true 
               </div>
             </div>
             <div class="match-actions">
-              <Score :value="match.total_score" :stale="match.is_stale" /><span
+              <Score
+                :value="match.ranking_score ?? match.total_score"
+                :stale="match.is_stale"
+              /><span
                 class="risk-summary"
                 :class="{
                   'risk-pending': match.is_stale,
@@ -388,6 +426,10 @@ watch([() => route.fullPath, () => auth.user?.user_id], load, { immediate: true 
 </template>
 
 <style scoped>
+.modes {
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
 .risk-neutral {
   color: var(--muted);
 }

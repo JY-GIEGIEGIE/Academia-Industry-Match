@@ -12,7 +12,7 @@
     "lint": "eslint .",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
-    "test": "node --import tsx --test src/mock/api.test.ts src/api/client.test.ts src/composables/usePipelineRun.test.ts src/utils/display.test.ts src/utils/recommendationsRoute.test.ts"
+    "test": "node --import tsx --test src/mock/api.test.ts src/api/client.test.ts src/composables/usePipelineRun.test.ts src/utils/display.test.ts src/utils/recommendationsRoute.test.ts && vitest run src/api/product.test.ts"
   },
   "dependencies": {
     "element-plus": "^2.14.9",
@@ -31,6 +31,7 @@
     "typescript": "~5.9.0",
     "typescript-eslint": "^8.43.0",
     "vite": "^7.0.0",
+    "vitest": "^4.0.18",
     "vue-tsc": "^3.1.0"
   },
   "engines": {

@@ -32,7 +32,7 @@ async function load() {
     if (!isCurrent()) return
     error.value = hasApiStatus(cause, 403)
       ? '暂不可查看联系方式（需双方确认且具访问权限）'
-      : intentErrorMessage(cause, '暂时无法加载演示联系方式，请重试')
+      : intentErrorMessage(cause, '暂时无法加载联系方式，请重试')
   } finally {
     if (isCurrent()) loading.value = false
   }
@@ -45,13 +45,13 @@ onScopeDispose(() => revision++)
 <template>
   <div class="intent-contact" :aria-busy="loading">
     <div class="contact-heading">
-      <el-tag type="warning" effect="light" disable-transitions>演示联系方式</el-tag>
+      <el-tag type="warning" effect="light" disable-transitions>联系方式</el-tag>
       <el-button v-if="!loading" size="small" @click="load">{{
         error ? '重试' : '刷新联系方式'
       }}</el-button>
     </div>
-    <p class="contact-note">当前为模拟联系信息，仅用于流程展示。</p>
-    <p v-if="loading" class="contact-note" role="status">正在读取演示联系方式…</p>
+    <p class="contact-note">联系方式仅供本次合作使用，请勿向第三方转发。</p>
+    <p v-if="loading" class="contact-note" role="status">正在读取联系方式…</p>
     <el-alert v-else-if="error" :title="error" type="warning" :closable="false" show-icon />
     <ul v-else-if="contacts.length" class="contact-list">
       <li v-for="(contact, index) in contacts" :key="index">
@@ -63,8 +63,15 @@ onScopeDispose(() => revision++)
                 ? '企业方联系人'
                 : '演示联系资料'
           }}
+          <el-tag size="small" :type="contact.is_simulated === false ? 'success' : 'info'">{{
+            contact.is_simulated === false ? '用户自填' : '演示资料'
+          }}</el-tag>
         </h3>
         <dl>
+          <div v-if="contact.organization">
+            <dt>机构</dt>
+            <dd>{{ contact.organization }}</dd>
+          </div>
           <div v-if="contact.name">
             <dt>姓名</dt>
             <dd>{{ contact.name }}</dd>
@@ -80,7 +87,7 @@ onScopeDispose(() => revision++)
         </dl>
       </li>
     </ul>
-    <p v-else class="contact-note">暂无演示联系资料。</p>
+    <p v-else class="contact-note">暂无联系资料。</p>
   </div>
 </template>
 

@@ -8,6 +8,7 @@ import type { Achievement, Demand, Match, RiskDimension } from '../types'
 import Score from '../components/Score.vue'
 import Icon from '../components/Icon.vue'
 import RiskRadar from '../components/RiskRadar.vue'
+import MatchTools from '../components/MatchTools.vue'
 import IntentPanel from '../components/IntentPanel.vue'
 import { formatMetricMatched, formatMetricValue, formatSnippetSource } from '../utils/display'
 import { recommendationsRoute } from '../utils/recommendationsRoute'
@@ -16,6 +17,9 @@ const backToRecommendations = computed(() =>
   recommendationsRoute(auth.user?.role ?? 'enterprise', route.query),
 )
 const isMock = apiMode === 'mock'
+const ranking = computed(() =>
+  !isMock && route.query.ranking === 'reranker' ? 'reranker' : 'default',
+)
 const dateTime = new Intl.DateTimeFormat('zh-CN', {
   dateStyle: 'medium',
   timeStyle: 'medium',
@@ -67,7 +71,10 @@ async function load() {
   error.value = ''
   match.value = null
   try {
-    const [m] = await Promise.all([api.getMatch(String(route.params.id || '')), loadTaxonomy()])
+    const [m] = await Promise.all([
+      api.getMatch(String(route.params.id || ''), ranking.value),
+      loadTaxonomy(),
+    ])
     if (request !== revision) return
     const [a, d] = await Promise.all([
       api.getAchievement(m.data.achievement_summary.achievement_id),
@@ -83,7 +90,7 @@ async function load() {
     if (request === revision) busy.value = false
   }
 }
-watch(() => route.params.id, load, { immediate: true })
+watch([() => route.params.id, ranking], load, { immediate: true })
 </script>
 <template>
   <div v-if="busy" class="loading-state" role="status">正在读取匹配详情…</div>
@@ -96,21 +103,29 @@ watch(() => route.params.id, load, { immediate: true })
     <header class="detail-heading">
       <div>
         <h1>匹配详情</h1>
-        <p>这一条科研成果，与这一条企业需求。</p>
+        <p>{{ ranking === 'reranker' ? '领域重排模型' : '默认规则+向量' }}</p>
         <span v-if="match.is_stale" class="stale-notice"
           >配对已失效，推荐理由、风险和证据待重算</span
         >
       </div>
       <div class="detail-score">
-        <Score :value="match.total_score" large :stale="match.is_stale" />
+        <Score :value="match.ranking_score ?? match.total_score" large :stale="match.is_stale" />
         <p class="small-note">适配度仅反映技术契合程度，不代表合作成交概率。</p>
       </div>
     </header>
+    <MatchTools
+      v-if="!isMock"
+      :key="match.match_id"
+      :match-id="match.match_id"
+      :ranking="ranking"
+    />
     <div class="comparison-grid">
       <section class="comparison-column" aria-labelledby="achievement-heading">
         <div class="section-label">
           <h2 id="achievement-heading">科研成果</h2>
-          <span class="data-label">真实论文</span>
+          <span class="data-label">{{
+            achievement.source === 'openalex' ? '公开文献' : '用户成果'
+          }}</span>
           <el-tag
             v-if="auth.isResearcher && achievement.publisher_user_id === auth.user?.user_id"
             effect="plain"
@@ -239,7 +254,7 @@ watch(() => route.params.id, load, { immediate: true })
       <section class="comparison-column" aria-labelledby="demand-heading">
         <div class="section-label">
           <h2 id="demand-heading">企业需求</h2>
-          <span class="data-label">模拟资料</span>
+          <span v-if="demand.is_simulated" class="data-label">模拟资料</span>
           <el-tag
             v-if="auth.isEnterprise && demand.publisher_user_id === auth.user?.user_id"
             effect="plain"
@@ -252,7 +267,7 @@ watch(() => route.params.id, load, { immediate: true })
         <p>{{ demand.pain_point }}</p>
         <dl class="facts-grid">
           <div>
-            <dt>企业化名</dt>
+            <dt>企业名称</dt>
             <dd>{{ demand.enterprise.display_name }}</dd>
           </div>
           <div>
@@ -289,7 +304,10 @@ watch(() => route.params.id, load, { immediate: true })
           <ul v-if="demand.technical_metrics?.length" class="metric-list">
             <li v-for="(metric, index) in demand.technical_metrics" :key="index">
               <span>{{ metric.name }}</span>
-              <strong>{{ formatMetricValue(metric.value, metric.unit, '未指定') }}</strong>
+              <strong
+                >{{ metric.operator
+                }}{{ formatMetricValue(metric.value, metric.unit, '未指定') }}</strong
+              >
             </li>
           </ul>
           <p v-else class="small-note">暂无指标要求</p>
@@ -322,7 +340,12 @@ watch(() => route.params.id, load, { immediate: true })
         </details>
       </section>
     </div>
-    <IntentPanel :achievement="achievement" :demand="demand" :match-id="match.match_id" />
+    <IntentPanel
+      v-if="!auth.isAdmin"
+      :achievement="achievement"
+      :demand="demand"
+      :match-id="match.match_id"
+    />
     <section class="detail-section" aria-labelledby="reason-heading">
       <div class="section-label">
         <h2 id="reason-heading">为什么推荐</h2>

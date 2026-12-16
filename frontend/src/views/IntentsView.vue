@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onScopeDispose, ref, watch } from 'vue'
-import { api, isContactRevealed } from '../api'
+import { apiMode, productApi, api, isContactRevealed } from '../api'
 import { auth } from '../auth'
 import IntentContactCard from '../components/IntentContactCard.vue'
 import { intentErrorMessage, useIntentActions } from '../composables/useIntentActions'
@@ -102,13 +102,18 @@ function canRespond(intent: Intent) {
   )
 }
 
-function respond(intent: Intent, action: 'confirm' | 'decline') {
-  if (!canRespond(intent)) return
+function respond(intent: Intent, action: 'confirm' | 'decline' | 'close') {
+  if (action === 'close' ? intent.status !== 'expressed' : !canRespond(intent)) return
   const id = intent.intent_id
   return runIntentAction(
     action,
     id,
-    () => (action === 'confirm' ? api.confirmIntent(id) : api.declineIntent(id)),
+    () =>
+      action === 'close'
+        ? productApi.closeIntent(id)
+        : action === 'confirm'
+          ? api.confirmIntent(id)
+          : api.declineIntent(id),
     load,
   )
 }
@@ -121,7 +126,7 @@ onScopeDispose(() => revision++)
   <section class="tool-panel intents-page" aria-labelledby="intents-heading">
     <header>
       <h1 id="intents-heading">合作意向</h1>
-      <p class="intent-note">查看你发出和收到的合作意向。双方确认后可查看演示联系方式。</p>
+      <p class="intent-note">查看你发出和收到的合作意向。双方确认后可查看联系方式。</p>
     </header>
 
     <div class="intents-toolbar">
@@ -196,7 +201,9 @@ onScopeDispose(() => revision++)
                   </dd>
                 </div>
               </dl>
+              <p v-if="intent.note">附言：{{ intent.note }}</p>
               <p class="intent-dates">
+                <span v-if="intent.closed_at">关闭于 {{ formatDate(intent.closed_at) }}</span>
                 <span
                   >创建于
                   <time :datetime="intent.created_at">{{
@@ -237,11 +244,17 @@ onScopeDispose(() => revision++)
                 >
               </template>
               <el-button
+                v-if="apiMode === 'http' && intent.status === 'expressed'"
+                :disabled="!!pending"
+                @click="respond(intent, 'close')"
+                >{{ canRespond(intent) ? '关闭意向' : '撤回意向' }}</el-button
+              >
+              <el-button
                 v-if="canViewContact(intent)"
                 type="primary"
                 plain
                 @click="contactId = intent.intent_id"
-                >查看演示联系方式</el-button
+                >查看联系方式</el-button
               >
             </div>
           </li>
@@ -259,7 +272,7 @@ onScopeDispose(() => revision++)
 
     <el-dialog
       v-model="contactOpen"
-      title="演示联系方式"
+      title="联系方式"
       width="min(620px, calc(100% - 32px))"
       append-to-body
       destroy-on-close
