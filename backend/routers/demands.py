@@ -3,8 +3,8 @@
 #
 # 功能说明：
 # 1. 提供企业技术需求列表与详情查询接口
-# 2. 支持技术领域、TRL、地区、需求状态及合作模式筛选
-# 3. 支持发布状态筛选（all / unpublished / mine）及分页查询
+# 2. 支持技术领域、TRL 区间、关键词、地区、状态及合作模式筛选
+# 3. 支持发布状态（all/unpublished/published/mine）及分页查询
 # 4. 通过 JWT 认证获取当前用户，确保 mine 仅返回本人发布的需求
 # 5. 关联企业公开画像，不返回敏感联系方式
 # 6. 保持既有 API 响应字段兼容性
@@ -187,22 +187,39 @@ def list_demands(
     required_trl: int | None = Query(
         default=None, ge=1, le=9
     ),
+    keyword: str | None = None,
+    trl_min: int | None = Query(default=None, ge=1, le=9),
+    trl_max: int | None = Query(default=None, ge=1, le=9),
     region: str | None = None,
     status: Literal["draft", "active", "expired", "closed"] | None = None,
     cooperation_mode: str | None = None,
     publication_status: Literal[
-        "all", "unpublished", "mine"
+        "all", "unpublished", "published", "mine"
     ] = "all",
     credentials: HTTPAuthorizationCredentials | None = Depends(
         security
     ),
     db: Session = Depends(get_db),
 ):
+    if (
+        trl_min is not None
+        and trl_max is not None
+        and trl_min > trl_max
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="trl_min cannot exceed trl_max",
+        )
+
     conditions = []
     params = {}
 
     if publication_status == "unpublished":
         conditions.append("d.publisher_user_id IS NULL")
+
+    elif publication_status == "published":
+        conditions.append("d.publisher_user_id IS NOT NULL")
+        conditions.append("d.published_at IS NOT NULL")
 
     elif publication_status == "mine":
         user = get_current_user(
@@ -231,6 +248,26 @@ def list_demands(
             "d.required_trl = :required_trl"
         )
         params["required_trl"] = required_trl
+
+    # 关键词筛选：需求标题及技术痛点
+    if keyword:
+        conditions.append("""
+            (
+                d.title ILIKE :keyword
+                OR d.pain_point ILIKE :keyword
+                OR d.expected_solution ILIKE :keyword
+            )
+        """)
+        params["keyword"] = f"%{keyword}%"
+
+    # TRL 区间筛选
+    if trl_min is not None:
+        conditions.append("d.required_trl >= :trl_min")
+        params["trl_min"] = trl_min
+
+    if trl_max is not None:
+        conditions.append("d.required_trl <= :trl_max")
+        params["trl_max"] = trl_max
 
     if region is not None:
         conditions.append("d.region = :region")

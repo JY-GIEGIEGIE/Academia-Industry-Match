@@ -6,19 +6,30 @@
 # 2. 支持默认 B2/P1 与可选 reranker 分数的排序和展示
 # 3. 根据 match_id 返回匹配详情、风险、证据及模型版本
 # 4. 聚合成果与需求摘要，保留 B2 回退结果中的空 risk/evidence
-# 5. 提供匹配反馈接口请求校验骨架；反馈持久化仍未实现（503）
+# 5. 支持已认证用户提交或幂等更新匹配反馈
+# 6. 支持查询当前用户对指定匹配的反馈，未提交时返回 null
+# 7. 支持按更新时间倒序分页查询当前用户的历史反馈
+# 8. 严格从 JWT 获取用户身份，防止越权读取或提交反馈
+# 9. 支持导出匹配评估单 Markdown，包含评分、指标、证据及风险缓释建议
 #
 # 数据来源：match_score、achievement、demand、enterprise、
-#           achievement_tag、achievement_text、achievement_extraction
+#           achievement_tag、achievement_text、achievement_extraction、
+#           match_feedback
 # 接口：
 #   GET  /api/v1/demands/{demand_id}/matches
 #   GET  /api/v1/achievements/{achievement_id}/matches
 #   GET  /api/v1/matches/{match_id}
-#   POST /api/v1/matches/{match_id}/feedback（未实现）
+#   POST /api/v1/matches/{match_id}/feedback
+#   GET  /api/v1/matches/{match_id}/feedback
+#   GET  /api/v1/feedback/mine
+#   GET  /api/v1/matches/{match_id}/export
 # ============================================================
 
+import json
+from uuid import uuid4
 from datetime import datetime
 from typing import Any, Literal
+import re
 
 from backend.auth import ErrorResponse, get_current_user
 from backend.database import get_db
@@ -107,6 +118,179 @@ class MatchDetailResponse(BaseModel):
     data: MatchDetail
 
 
+class MatchExportData(BaseModel):
+    filename: str
+    content_type: str = "text/markdown; charset=utf-8"
+    markdown: str
+
+
+class MatchExportResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: MatchExportData
+
+
+
+# ---------- S-19: Match evaluation report helpers ----------
+
+EXPORT_MISSING = "待精排/暂缺"
+
+
+def export_text(value: Any) -> str:
+    """Format report values and redact obvious contact information."""
+    if value is None or value == "":
+        return EXPORT_MISSING
+
+    value = str(value)
+
+    # Prevent obvious email addresses and phone numbers from
+    # appearing in report fields or source snippets.
+    value = re.sub(
+        r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b",
+        "[已隐藏邮箱]",
+        value,
+    )
+    value = re.sub(
+        r"(?<!\w)(?:\+?\d[\d\s().-]{6,}\d)(?!\w)",
+        "[已隐藏电话]",
+        value,
+    )
+    return value.replace("|", r"\|").replace("\n", " ")
+
+
+def export_score(value: Any) -> str:
+    if value is None:
+        return EXPORT_MISSING
+    return f"{float(value):.2f}"
+
+
+def render_match_report(
+    match: dict,
+    ranking: Literal["default", "reranker"],
+) -> str:
+    """Build a Markdown report from a complete match detail."""
+    achievement = match["achievement_summary"]
+    demand = match["demand_summary"]
+    evidence = match.get("evidence") or {}
+    risk = match.get("risk") or {}
+
+    lines = [
+        "# 产学研对接匹配评估单",
+        "",
+        f"- 匹配编号：{export_text(match['match_id'])}",
+        f"- 成果：{export_text(achievement.get('title_original'))}",
+        f"- 企业需求：{export_text(demand.get('title'))}",
+        f"- 排序模式：{ranking}",
+        f"- 匹配状态：{'待重算' if match.get('is_stale') else '有效'}",
+        "",
+        "## 一、匹配评分",
+        "",
+        "| 评分维度 | 分数 |",
+        "| --- | ---: |",
+        f"| 综合匹配分数 | {export_score(match.get('total_score'))} |",
+        f"| 技术标签分数 | {export_score(match.get('tag_score'))} |",
+        f"| 语义匹配分数 | {export_score(match.get('semantic_score'))} |",
+        f"| LLM 精排分数 | {export_score(match.get('llm_score'))} |",
+        f"| Reranker 分数 | {export_score(match.get('reranker_score'))} |",
+        "",
+        "## 二、推荐理由",
+        "",
+        export_text(match.get("reason")),
+        "",
+        "## 三、量化指标对照",
+        "",
+        "| 指标 | 成果指标值 | 需求要求 | 单位 | 是否满足 |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+
+    metrics = evidence.get("metric_matches") or []
+
+    if metrics:
+        for metric in metrics:
+            matched = metric.get("matched")
+            status = (
+                EXPORT_MISSING if matched is None
+                else "是" if matched else "否"
+            )
+            lines.append(
+                "| "
+                + " | ".join([
+                    export_text(metric.get("name")),
+                    export_text(metric.get("achievement_value")),
+                    export_text(metric.get("required_value")),
+                    export_text(metric.get("unit")),
+                    status,
+                ])
+                + " |"
+            )
+    else:
+        lines.append(
+            f"| {EXPORT_MISSING} | {EXPORT_MISSING} | "
+            f"{EXPORT_MISSING} | {EXPORT_MISSING} | {EXPORT_MISSING} |"
+        )
+
+    lines.extend([
+        "",
+        "## 四、可追溯匹配证据",
+        "",
+    ])
+
+    snippets = evidence.get("snippets") or []
+
+    if snippets:
+        for snippet in snippets:
+            source = export_text(snippet.get("source_ref"))
+            content = export_text(snippet.get("text"))
+            lines.extend([
+                f"**来源：{source}**",
+                "",
+                f"> {content}",
+                "",
+            ])
+    else:
+        lines.extend([EXPORT_MISSING, ""])
+
+    lines.extend([
+        "## 五、四维风险评估",
+        "",
+        "| 风险维度 | 风险评分（1–5） | 说明 |",
+        "| --- | --- | --- |",
+    ])
+
+    for key, label in [
+        ("technical", "技术风险"),
+        ("market", "市场风险"),
+        ("ip", "知识产权风险"),
+        ("collaboration", "合作风险"),
+    ]:
+        item = risk.get(key) or {}
+        lines.append(
+            f"| {label} | {export_text(item.get('score'))} | "
+            f"{export_text(item.get('description'))} |"
+        )
+
+    overall = risk.get("overall") or {}
+
+    lines.extend([
+        "",
+        "## 六、综合风险与缓释建议",
+        "",
+        export_text(overall.get("summary")),
+        "",
+    ])
+
+    mitigations = overall.get("mitigation") or []
+
+    if mitigations:
+        lines.extend(
+            f"- {export_text(item)}" for item in mitigations
+        )
+    else:
+        lines.append(f"- {EXPORT_MISSING}")
+
+    return "\n".join(lines) + "\n"
+
+
 # ---------- S-19: Match feedback schemas ----------
 
 FeedbackRating = Literal[
@@ -164,6 +348,23 @@ class MatchFeedbackResponse(BaseModel):
     code: Literal[0] = 0
     message: str = "success"
     data: MatchFeedbackData
+
+
+class MatchFeedbackOptionalResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: MatchFeedbackData | None = None
+
+
+class MatchFeedbackListData(BaseModel):
+    items: list[MatchFeedbackData]
+    pagination: Pagination
+
+
+class MatchFeedbackListResponse(BaseModel):
+    code: Literal[0] = 0
+    message: str = "success"
+    data: MatchFeedbackListData
 
 
 # ---------- Matching fields ----------
@@ -495,12 +696,178 @@ def get_match(
     }
 
 
+# ---------- S-19: Export match evaluation report ----------
+
+@router.get(
+    "/matches/{match_id}/export",
+    response_model=MatchExportResponse,
+    summary="Export match evaluation report as Markdown",
+    responses={
+        404: {
+            "model": ErrorResponse,
+            "description": "Match not found",
+        },
+        422: {
+            "model": ErrorResponse,
+            "description": "Unsupported export format",
+        },
+    },
+)
+def export_match_report(
+    match_id: str,
+    export_format: Literal["markdown"] = Query(
+        default="markdown",
+        alias="format",
+    ),
+    ranking: Literal["default", "reranker"] = Query(
+        default="default"
+    ),
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    """
+    Export a structured Markdown evaluation report.
+
+    Reuses the existing public match-detail endpoint logic.
+    Missing reranker scores and P1 risk/evidence data are
+    displayed as placeholders rather than causing an error.
+    """
+    # Always retrieve the default detail. A missing reranker score
+    # must not cause the export to fail with HTTP 409.
+    detail = get_match(
+        match_id=match_id,
+        ranking="default",
+        db=db,
+    )["data"]
+
+    markdown = render_match_report(
+        match=detail,
+        ranking=ranking,
+    )
+
+    # Restrict the generated filename to safe characters.
+    safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", match_id)
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "filename": f"match_report_{safe_id}.md",
+            "content_type": "text/markdown; charset=utf-8",
+            "markdown": markdown,
+        },
+    }
+
+
 # ---------- S-19: Match feedback endpoint ----------
 
 @router.post(
     "/matches/{match_id}/feedback",
     response_model=MatchFeedbackResponse,
     summary="Submit or update match feedback",
+    responses={
+        401: {"model": ErrorResponse, "description": "Authentication required"},
+        404: {"model": ErrorResponse, "description": "Match not found"},
+        422: {"model": ErrorResponse, "description": "Invalid feedback data"},
+    },
+)
+def submit_match_feedback(
+    match_id: str,
+    request: MatchFeedbackRequest,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),  # noqa: B008
+):
+
+    """
+    Submit or update feedback for an existing matching result.
+
+    All authenticated users may submit feedback. The user ID is
+    obtained from JWT authentication, never from the request body.
+    PostgreSQL UPSERT preserves feedback_id and created_at when
+    updating an existing record.
+    """
+
+    user_id = user["user_id"]
+
+    try:
+        row = db.execute(
+            text("""
+                INSERT INTO match_feedback (
+                    feedback_id,
+                    match_id,
+                    user_id,
+                    rating,
+                    reason_tags,
+                    comment
+                )
+                SELECT
+                    :feedback_id,
+                    m.match_id,
+                    :user_id,
+                    :rating,
+                    CAST(:reason_tags AS jsonb),
+                    :comment
+                FROM match_score AS m
+                WHERE m.match_id = :match_id
+
+                ON CONFLICT (match_id, user_id)
+                DO UPDATE SET
+                    rating = EXCLUDED.rating,
+                    reason_tags = EXCLUDED.reason_tags,
+                    comment = EXCLUDED.comment,
+                    updated_at = now()
+
+                RETURNING
+                    feedback_id,
+                    match_id,
+                    user_id,
+                    rating,
+                    reason_tags,
+                    comment,
+                    created_at,
+                    updated_at
+            """),
+            {
+                "feedback_id": f"fb_{uuid4().hex[:12]}",
+                "match_id": match_id,
+                "user_id": user_id,
+                "rating": request.rating,
+                "reason_tags": json.dumps(request.reason_tags),
+                "comment": request.comment,
+            },
+        ).mappings().first()
+
+        if row is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Match not found",
+            )
+
+        data = dict(row)
+
+        if isinstance(data.get("reason_tags"), str):
+            data["reason_tags"] = json.loads(
+                data["reason_tags"]
+            )
+
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": data,
+    }
+
+
+# ---------- S-19: Get current user's match feedback ----------
+
+@router.get(
+    "/matches/{match_id}/feedback",
+    response_model=MatchFeedbackOptionalResponse,
+    summary="Get current user's match feedback",
     responses={
         401: {
             "model": ErrorResponse,
@@ -510,28 +877,145 @@ def get_match(
             "model": ErrorResponse,
             "description": "Match not found",
         },
+    },
+)
+def get_match_feedback(
+    match_id: str,
+    user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),  # noqa: B008
+):
+    """
+    Retrieve the authenticated user's feedback for a matching result.
+
+    Return 404 if the match does not exist, or data=null if the
+    match exists but the current user has not submitted feedback.
+    Feedback belonging to other users is never returned.
+    """
+    # 1. Check whether the matching result exists.
+    exists = db.execute(
+        text("""
+            SELECT 1
+            FROM match_score
+            WHERE match_id = :match_id
+        """),
+        {"match_id": match_id},
+    ).first()
+
+    if exists is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Match not found",
+        )
+
+    # 2. Retrieve feedback belonging only to the current user.
+    row = db.execute(
+        text("""
+            SELECT
+                feedback_id,
+                match_id,
+                user_id,
+                rating,
+                reason_tags,
+                comment,
+                created_at,
+                updated_at
+            FROM match_feedback
+            WHERE match_id = :match_id
+              AND user_id = :user_id
+        """),
+        {
+            "match_id": match_id,
+            "user_id": user["user_id"],
+        },
+    ).mappings().first()
+
+    data = dict(row) if row is not None else None
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": data,
+    }
+
+
+# ---------- S-19: List current user's feedback history ----------
+
+@router.get(
+    "/feedback/mine",
+    response_model=MatchFeedbackListResponse,
+    summary="Get current user's feedback history",
+    responses={
+        401: {
+            "model": ErrorResponse,
+            "description": "Authentication required",
+        },
         422: {
             "model": ErrorResponse,
-            "description": "Invalid feedback data",
-        },
-        503: {
-            "model": ErrorResponse,
-            "description": "Feedback submission not yet available",
+            "description": "Invalid pagination parameters",
         },
     },
 )
-def submit_match_feedback(
-    match_id: str,
-    request: MatchFeedbackRequest,
+def list_my_feedback(
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     user: dict = Depends(get_current_user),
+    db: Session = Depends(get_db),  # noqa: B008
 ):
     """
-    Submit or update feedback for a matching result.
+    Return the authenticated user's paginated feedback history.
 
-    S-19 initial API skeleton.
-    Database persistence and upsert logic are not implemented yet.
+    Results are ordered by updated_at descending, with feedback_id
+    as a deterministic tie-breaker. Only feedback belonging to the
+    current JWT user is returned.
     """
-    raise HTTPException(
-        status_code=503,
-        detail="Match feedback not yet available",
-    )
+    user_id = user["user_id"]
+
+    # 1. Count the user's feedback records.
+    total = db.execute(
+        text("""
+            SELECT COUNT(*)
+            FROM match_feedback
+            WHERE user_id = :user_id
+        """),
+        {"user_id": user_id},
+    ).scalar_one()
+
+    # 2. Retrieve the requested page.
+    rows = db.execute(
+        text("""
+            SELECT
+                feedback_id,
+                match_id,
+                user_id,
+                rating,
+                reason_tags,
+                comment,
+                created_at,
+                updated_at
+            FROM match_feedback
+            WHERE user_id = :user_id
+            ORDER BY updated_at DESC, feedback_id
+            LIMIT :limit OFFSET :offset
+        """),
+        {
+            "user_id": user_id,
+            "limit": page_size,
+            "offset": (page - 1) * page_size,
+        },
+    ).mappings().all()
+
+    return {
+        "code": 0,
+        "message": "success",
+        "data": {
+            "items": [dict(row) for row in rows],
+            "pagination": {
+                "page": page,
+                "page_size": page_size,
+                "total": total,
+                "total_pages": (
+                    total + page_size - 1
+                ) // page_size,
+            },
+        },
+    }

@@ -1,25 +1,23 @@
 # ============================================================
-# S-19 产品 API 初始接口骨架测试
+# S-19 产品 API 接口与契约回归测试
 #
 # 功能说明：
-# 1. 验证 S-19 六个新增 API 的路由、HTTP 方法及响应模型
+# 1. 验证 S-19 新增 API 的路由、HTTP 方法及响应模型
 # 2. 检查用户注册参数、联系方式及行业/地区枚举校验
 # 3. 验证 JWT 身份认证与 researcher / enterprise 角色权限
 # 4. 测试 PDF 文件类型、大小、完整性及文本提取校验
 # 5. 检查成果、需求及匹配反馈的字段和枚举约束
-# 6. 验证 401 / 403 / 413 / 415 / 422 / 503 错误响应
+# 6. 验证 401 / 403 / 404 / 413 / 415 / 422 / 502 / 503 错误响应
 # 7. 检查静态路由优先级，防止被动态 /{id} 路由捕获
-# 8. 验证创建成功或匹配投递失败时均返回业务 ID、run_id 与投递状态
-# 9. DOI 不存在时返回 404
-# 10. DOI 格式错误时返回 422
-# 11. OpenAlex 服务不可用时返回 502
-# 12. 验证错误响应格式
-# 13. 所有外部 API 调用均使用 Mock
-# 14. LLM 返回无效 JSON 时返回 502
-# 15. 无效技术领域建议应归一化为 null
-# 16. 无效 TRL 建议应归一化为 null
-# 17. 有效字段应正常保留
-# 18. 不调用真实 DashScope API
+# 8. 验证注册、成果/需求创建及匹配反馈提交成功返回 200
+# 9. 验证 DOI 不存在返回 404、格式错误返回 422
+# 10. 验证 OpenAlex 服务不可用时返回 502
+# 11. 验证统一错误响应格式
+# 12. 验证 PDF/LLM 返回无效 JSON 时返回 502
+# 13. 验证无效技术领域及 TRL 建议归一化为 null
+# 14. 验证有效字段正常保留
+# 15. 所有外部 API 调用均使用 Mock，不调用真实 DashScope API
+# 16. 使用模拟数据库验证反馈提交与可选原因标签处理
 #
 # 测试方式：pytest + OpenAPI + TestClient（模拟数据库）
 # 测试文件：tests/test_api_skeleton.py
@@ -38,7 +36,6 @@ from backend.auth import RegisterRequest
 from backend.routers.matches import MatchFeedbackRequest
 from backend.main import app
 
-from tests.conftest import RESEARCHER
 
 PATHS = {
     "/api/v1/auth/register": "post",
@@ -284,7 +281,23 @@ def test_demand_create_skeleton(enterprise, db, creation_mocks):
     creation_mocks.assert_called_once_with(db, response.json()["data"]["run_id"])
 
 
-def test_feedback_skeleton(researcher):
+
+def test_feedback_skeleton(researcher, db):
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+
+    db.execute.return_value.mappings.return_value.first.return_value = {
+        "feedback_id": "fb_test",
+        "match_id": "match_test",
+        "user_id": "user_research_demo",
+        "rating": "useful",
+        "reason_tags": ["trl_gap"],
+        "comment": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+
     response = researcher.post(
         "/api/v1/matches/match_test/feedback",
         json={
@@ -292,7 +305,10 @@ def test_feedback_skeleton(researcher):
             "reason_tags": ["trl_gap"],
         },
     )
-    assert response.status_code == 503
+
+    assert response.status_code == 200, response.text
+    assert response.json()["code"] == 0
+    db.commit.assert_called_once()
 
 
 def test_feedback_duplicate_tags(researcher):
@@ -546,11 +562,35 @@ def test_feedback_rejects_overlong_comment(researcher):
     ), 422)
 
 
-def test_feedback_empty_tags_allowed(researcher):
-    assert_api_error(researcher.post(
+
+def test_feedback_empty_tags_allowed(researcher, db):
+    from datetime import datetime, timezone
+
+    now = datetime.now(timezone.utc)
+
+    db.execute.return_value.mappings.return_value.first.return_value = {
+        "feedback_id": "fb_test",
+        "match_id": "match_test",
+        "user_id": "user_research_demo",
+        "rating": "neutral",
+        "reason_tags": [],
+        "comment": None,
+        "created_at": now,
+        "updated_at": now,
+    }
+
+    response = researcher.post(
         "/api/v1/matches/match_test/feedback",
-        json={"rating": "neutral", "reason_tags": []},
-    ), 503)
+        json={
+            "rating": "neutral",
+            "reason_tags": [],
+        },
+    )
+
+    assert response.status_code == 200, response.text
+    assert json.loads(
+        db.execute.call_args.args[1]["reason_tags"]
+    ) == []
 
 
 def test_feedback_schema_rejects_duplicates_directly():
