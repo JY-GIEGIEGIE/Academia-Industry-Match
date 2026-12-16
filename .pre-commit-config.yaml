@@ -1,0 +1,20 @@
+# Local hooks only: no remote repos, no network, no containers.
+# Install once per clone with `pre-commit install`; see scripts/dev/README.md.
+# The test suite is deliberately absent: `scripts/dev/test.sh` starts
+# containers and takes minutes, which invites `git commit --no-verify`.
+repos:
+  - repo: local
+    hooks:
+      - id: repo-hygiene
+        name: repository hygiene (CRLF blobs, retired wording)
+        entry: python scripts/repo_hygiene_check.py --staged
+        language: system
+        pass_filenames: false
+        always_run: true
+
+      - id: python-compileall
+        name: python syntax (compileall)
+        entry: python -m compileall -q
+        language: system
+        files: ^(backend|scripts|tests)/.*\.py$
+        types: [python]

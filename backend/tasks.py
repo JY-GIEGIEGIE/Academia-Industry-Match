@@ -63,9 +63,16 @@ def _now() -> datetime:
     return datetime.now(UTC)
 
 
-def _step_config(object_type: str, object_id: str, version: str, reranker: str, step: str) -> dict:
+def _step_config(
+    object_type: str,
+    object_id: str,
+    version: str,
+    reranker: str,
+    step: str,
+    retry_of: str | None = None,
+) -> dict:
     """组装 pipeline_run.config：进度字段对齐契约 §3.3。"""
-    return {
+    cfg = {
         "object_type": object_type,
         "object_id": object_id,
         "version": version,
@@ -74,6 +81,9 @@ def _step_config(object_type: str, object_id: str, version: str, reranker: str, 
         "progress": STEP_PROGRESS[step],
         "step_message": STEP_MESSAGE.get(step, ""),
     }
+    if retry_of:
+        cfg["retry_of"] = retry_of
+    return cfg
 
 
 def _dsn() -> str:
@@ -103,7 +113,11 @@ def _set_status(
     finished_at: datetime | None = None,
     config: dict | None = None,
 ) -> None:
-    """写/更新 pipeline_run（stage=match）；running 时 finished_at 为 NULL。"""
+    """写/更新 pipeline_run（stage=match）；running 时 finished_at 为 NULL。
+
+    config 用 JSONB 合并（pipeline_run.config || EXCLUDED.config）：新值覆盖同名键，
+    这次没传的键（如 retry_of）保留。
+    """
     config_json = json.dumps(config or {}, ensure_ascii=False)
     with _connect() as conn, conn.cursor() as cur:
         cur.execute(
@@ -117,7 +131,7 @@ def _set_status(
                     finished_at = EXCLUDED.finished_at,
                     input_count = EXCLUDED.input_count,
                     output_count = EXCLUDED.output_count,
-                    config = EXCLUDED.config
+                    config = pipeline_run.config || EXCLUDED.config
             """,
             (
                 run_id,
@@ -268,9 +282,19 @@ def _p1_rerank(inputs: dict, matches: list[dict], top_k: int = P1_TOP_K) -> bool
     return p1_failed
 
 
-def _run_match(object_type: str, object_id: str, run_id: str | None, version: str) -> dict:
+def _run_match(
+    object_type: str,
+    object_id: str,
+    run_id: str | None,
+    version: str,
+    retry_of: str | None = None,
+) -> dict:
     run_id = run_id or f"match-{object_type}-{object_id}-{_now():%Y%m%d%H%M%S}"
-    _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "matching_b2"))
+    _set_status(
+        run_id,
+        "running",
+        config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of),
+    )
     try:
         # 从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
         inputs = match_loader.load_matching_inputs()
@@ -283,7 +307,7 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
         # 可选的 S-16 hybrid reranker：只对本次新增候选重排，失败回退 B2。
         reranker_status = "disabled"
         if reranker_enabled():
-            _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "pending", "reranking"))
+            _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "pending", "reranking", retry_of))
             new_matches, reranker_status = rerank_matches(new_matches, version)
             logger.info(
                 "S-16 reranker status for run_id=%s: %s",
@@ -292,7 +316,7 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
             )
 
         # 先查已有 match_id，再只对新增候选做 P1，避免重复 LLM 调用。
-        _set_status(run_id, "running", config=_step_config(object_type, object_id, version, reranker_status, "matching_p1"))
+        _set_status(run_id, "running", config=_step_config(object_type, object_id, version, reranker_status, "matching_p1", retry_of))
         p1_failed = _p1_rerank(inputs, new_matches)
 
         inserted = 0
@@ -308,7 +332,7 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
             input_count=len(matches),
             output_count=inserted,
             finished_at=_now(),
-            config=_step_config(object_type, object_id, version, reranker_status, "done"),
+            config=_step_config(object_type, object_id, version, reranker_status, "done", retry_of),
         )
         return {
             "run_id": run_id,
@@ -323,12 +347,24 @@ def _run_match(object_type: str, object_id: str, run_id: str | None, version: st
 
 
 @celery_app.task(bind=True, name="backend.tasks.run_match_for_achievement")
-def run_match_for_achievement(self, achievement_id: str, run_id: str | None = None, version: str = DATASET_VERSION):
+def run_match_for_achievement(
+    self,
+    achievement_id: str,
+    run_id: str | None = None,
+    version: str = DATASET_VERSION,
+    retry_of: str | None = None,
+):
     """对一条成果与全量异侧需求做 B2 + P1，幂等写 match_score。"""
-    return _run_match("achievement", achievement_id, run_id, version)
+    return _run_match("achievement", achievement_id, run_id, version, retry_of)
 
 
 @celery_app.task(bind=True, name="backend.tasks.run_match_for_demand")
-def run_match_for_demand(self, demand_id: str, run_id: str | None = None, version: str = DATASET_VERSION):
+def run_match_for_demand(
+    self,
+    demand_id: str,
+    run_id: str | None = None,
+    version: str = DATASET_VERSION,
+    retry_of: str | None = None,
+):
     """对一条需求与全量异侧成果做 B2 + P1，幂等写 match_score。"""
-    return _run_match("demand", demand_id, run_id, version)
+    return _run_match("demand", demand_id, run_id, version, retry_of)

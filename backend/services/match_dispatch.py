@@ -32,10 +32,10 @@ CELERY_RETRY_POLICY = {
 STALE_SUBMITTING_SECONDS = 300
 
 
-def submit_matching_job(db: Session, run_id: str):
+def submit_matching_job(db: Session, run_id: str, retry_of: str | None = None):
     """
     投递 pending/retryable 任务。
-    并发请求只能成功认领一次。
+    并发请求只能成功认领一次。retry_of 非空时传给 Worker，写进 pipeline_run.config。
     """
 
     # 1. 原子认领任务。
@@ -96,6 +96,7 @@ def submit_matching_job(db: Session, run_id: str):
     try:
         task.apply_async(
             args=[object_id, run_id],
+            kwargs={"retry_of": retry_of} if retry_of else None,
             task_id=run_id,
             retry=True,
             retry_policy=CELERY_RETRY_POLICY,

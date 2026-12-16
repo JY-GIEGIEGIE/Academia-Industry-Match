@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -297,6 +299,115 @@ class PasswordNoticeTests(unittest.TestCase):
             ),
             ["  密码：s3cret-pw（新账号：admin_demo）"],
         )
+
+
+ENTRY_SCRIPT = PROJECT_ROOT / "scripts" / "dev" / "test.sh"
+
+FAKE_DOCKER = """#!/usr/bin/env bash
+{
+  echo ARGV
+  for arg in "$@"; do echo "$arg"; done
+  echo ENV
+  echo "${DATABASE_URL-}"
+} > "$DEV_TEST_CAPTURE"
+"""
+
+
+class DevTestEntryTests(unittest.TestCase):
+    """smoke tests at the shell entry's CLI boundary (see scripts/dev/test.sh)."""
+
+    def run_entry(self, *args: str, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
+        merged = {**os.environ, **(env or {})}
+        # 相对路径 + cwd：Windows 上 "bash" 可能命中 System32 的 WSL bash，
+        # 它读不了 C:\ 开头的绝对路径（会被吞成 No such file）。
+        return subprocess.run(
+            ["bash", "scripts/dev/test.sh", *args],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            env=merged,
+        )
+
+    @staticmethod
+    def env_from_argv(argv: list[str]) -> str:
+        """The DATABASE_URL the script passed with -e, read from argv."""
+        for arg in argv:
+            if arg.startswith("DATABASE_URL="):
+                return arg.split("=", 1)[1]
+        return ""
+
+    def capture_command(self, *args: str, env: dict[str, str] | None = None) -> tuple[list[str], str]:
+        """Run the entry with a fake docker that records argv and DATABASE_URL."""
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = Path(tmp) / "docker"
+            fake.write_text(FAKE_DOCKER, encoding="utf-8", newline="\n")
+            fake.chmod(0o755)
+            capture = Path(tmp) / "capture.txt"
+            result = self.run_entry(
+                *args,
+                env={"DOCKER_BIN": str(fake), "DEV_TEST_CAPTURE": str(capture), **(env or {})},
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = capture.read_text(encoding="utf-8").splitlines()
+        index = lines.index("ENV")
+        argv = lines[1:index]
+        return argv, self.env_from_argv(argv)
+
+    def test_help_lists_subcommands_and_defaults(self) -> None:
+        result = self.run_entry("--help")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for word in ("pytest", "db", "hygiene", "s2_mvp_20261125"):
+            self.assertIn(word, result.stdout)
+
+    def test_default_invocation_runs_pytest_in_container(self) -> None:
+        argv, database_url = self.capture_command()
+        self.assertEqual(argv[:1], ["compose"])
+        self.assertIn("run", argv)
+        self.assertIn("--rm", argv)
+        self.assertIn("api", argv)
+        # 源码必须以宿主机路径挂载，否则容器内 conftest 找不到依赖
+        mount = argv[argv.index("-v") + 1]
+        host = str(PROJECT_ROOT).replace("\\", "/")
+        self.assertEqual(mount.replace("\\", "/").lower(), f"{host}:/app".lower())
+        self.assertEqual(argv[argv.index("-w") + 1], "/app")
+        self.assertEqual(argv[-4:], ["python", "-m", "pytest", "-q"])
+        self.assertIn("s2_mvp_20261125", database_url)
+
+    def test_pytest_subcommand_passes_extra_args(self) -> None:
+        argv, _ = self.capture_command("pytest", "-k", "auth")
+        self.assertEqual(argv[-6:], ["python", "-m", "pytest", "-q", "-k", "auth"])
+
+    def test_db_subcommand_defaults_to_dev_database(self) -> None:
+        argv, _ = self.capture_command("db")
+        dsn = argv[argv.index("--dsn") + 1]
+        self.assertTrue(dsn.endswith("/s2_mvp_20261125"), dsn)
+        self.assertIn("--expect-v1", argv)
+        self.assertIn("scripts/dev/check_dev_db.py", argv)
+
+    def test_db_subcommand_honours_db_name_override(self) -> None:
+        argv, _ = self.capture_command("db", "--db-name", "s2_scratch_20261201")
+        dsn = argv[argv.index("--dsn") + 1]
+        self.assertTrue(dsn.endswith("/s2_scratch_20261201"), dsn)
+        self.assertIn("@db:5432/", dsn)
+
+    def test_db_subcommand_rejects_bare_dsn(self) -> None:
+        secret = "postgresql://aim:sekret@db:5432/some_db"
+        result = self.run_entry("db", secret)
+        self.assertNotEqual(result.returncode, 0)
+        # 拒绝时不能把原始参数回显到任何输出流。
+        self.assertNotIn("sekret", result.stdout + result.stderr)
+        self.assertIn("--db-name", result.stderr)
+        self.assertNotIn("some_db", result.stdout)
+
+    def test_unknown_subcommand_is_rejected(self) -> None:
+        result = self.run_entry("nope")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("用法", result.stdout + result.stderr)
+
+    @unittest.skipUnless(shutil.which("git"), "hygiene check needs git; container has none")
+    def test_hygiene_subcommand_runs_repo_check(self) -> None:
+        result = self.run_entry("hygiene")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":
