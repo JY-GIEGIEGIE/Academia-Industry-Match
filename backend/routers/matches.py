@@ -150,8 +150,11 @@ def export_text(value: Any) -> str:
         "[已隐藏邮箱]",
         value,
     )
+    # Redact phone-like numbers with grouped digits.
+    # Preserve ordinary numeric metrics and unformatted numbers.
     value = re.sub(
-        r"(?<!\w)(?:\+?\d[\d\s().-]{6,}\d)(?!\w)",
+        r"(?<![\w+])(?:\+\d{1,3}[\s.-]?)?"
+        r"(?:\d{3,4}[\s.-]){2,3}\d{3,4}(?!\w)",
         "[已隐藏电话]",
         value,
     )

@@ -198,3 +198,46 @@ def test_export_public_and_read_only(client, db, mock_match):
     assert response.status_code == 200
     db.commit.assert_not_called()
     db.rollback.assert_not_called()
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        ("+86 138 1234 5678", "[已隐藏电话]"),
+        ("138-0012-3456", "[已隐藏电话]"),
+        ("1,200,000", "1,200,000"),
+        ("12345678", "12345678"),
+        ("2026-12-17", "2026-12-17"),
+    ],
+)
+def test_export_phone_redaction_preserves_metrics(value, expected):
+    assert matches.export_text(value) == expected
+
+
+def test_export_preserves_numeric_metrics(
+    client, monkeypatch, match_data
+):
+    data = deepcopy(match_data)
+
+    data["evidence"]["metric_matches"][0][
+        "achievement_value"
+    ] = "1,200,000"
+
+    data["evidence"]["metric_matches"][0][
+        "required_value"
+    ] = "12345678"
+
+    monkeypatch.setattr(
+        matches,
+        "get_match",
+        lambda match_id, ranking, db: {"data": data},
+    )
+
+    response = client.get(URL)
+
+    assert response.status_code == 200
+
+    markdown = response.json()["data"]["markdown"]
+
+    assert "1,200,000" in markdown
+    assert "12345678" in markdown
+    assert "[已隐藏电话]" not in markdown
