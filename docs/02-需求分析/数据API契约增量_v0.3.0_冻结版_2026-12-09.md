@@ -316,6 +316,33 @@ CREATE INDEX IF NOT EXISTS ix_match_feedback_rating ON match_feedback (rating, u
 | `POST` | `/api/v1/admin/pipeline-runs/{run_id}/retry` | 管理员权限针对 `failed/partial` 任务**派生新 `new_run_id`** 重投并记录 `config.retry_of` |
 | `GET` | `/api/v1/admin/reranker/status` | 返回当前 `RERANKER_ENABLED` 开关状态、脱敏后的模型标识/版本及最新离线/反馈重训评估摘要 |
 
+**管理员查询接口响应字段补充（S-19 实现对齐）：**
+
+以下接口均使用统一响应信封 `{code, message, data}`，字段名称保持 `snake_case`。
+
+- `GET /api/v1/admin/overview`：
+  - `data` 包含 `total_achievements`、`needs_review_count`、`total_demands`、`total_matches`。
+  - `intent_status_counts` 包含 `expressed`、`confirmed`、`declined`、`closed`。
+  - `feedback_rating_counts` 包含 `useful`、`neutral`、`irrelevant`。
+  - `pipeline_runs_24h` 包含 `running`、`success`、`partial`、`failed`。
+
+- `GET /api/v1/admin/review-queue`：
+  - `data` 为 `{items, pagination}`。
+  - 每项包含 `achievement_id`、`title_original`、`source`、`publication_year`、`review_status`、`publisher_user_id`、`published_at`、`reviewed_by`、`reviewed_at`、`review_note`。
+  - 增补 `primary_tech_field` 与 `trl`，分别返回当前主技术领域和技术成熟度；无对应数据时返回 `null`。
+  - 分页结构保持不变。
+
+- `GET /api/v1/admin/pipeline-runs`：
+  - `data` 为 `{items, pagination}`。
+  - 每项包含 `run_id`、`stage`、`status`、`started_at`、`finished_at`、`object_type`、`object_id`、`dispatch_status`、`attempt_count`、`error_summary`。
+  - `error_summary` 仅返回脱敏后的安全摘要，不暴露原始异常堆栈或敏感配置。
+
+- `GET /api/v1/admin/reranker/status`：
+  - `data` 包含 `enabled`、`model`、`version`、`supported_dataset_version`、`model_available`、`offline_evaluation`、`feedback_retraining`。
+  - `offline_evaluation` 可为 `null`；有评测数据时包含 `pair_auc`、`b2_pair_auc`、`query_ndcg_at_10`、`b2_query_ndcg_at_10`、`query_pair_auc`、`b2_query_pair_auc`。
+  - `feedback_retraining` 当前为 `null`，待 S-22 确定反馈重训结果格式后接入。
+  - 不向客户端暴露模型文件的服务器绝对路径。
+
 - **权限边界**：所有 `/api/v1/admin/*` 接口统一使用 `require_role('admin')` 鉴权（未认证返回 `40101`，非管理员返回 `40301`）。管理员拥有全量审核与任务运维权限，但不得代替科研或企业账号发起或确认合作意向。
 - **审核接口规范（`POST /api/v1/admin/achievements/{achievement_id}/review`）**：
   - 校验 `review_status`（仅 `approved` / `rejected`）、`primary_tech_field`（若传须命中 taxonomy）、`trl`（若传须为 `1..9`）、`review_note`（长度 `≤ 500` 字），非法输入返回 `42201`；成果不存在返回 `40401`。
