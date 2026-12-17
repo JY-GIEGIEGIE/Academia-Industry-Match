@@ -65,6 +65,8 @@ def sample_item(status="needs_review"):
         "reviewed_by": None,
         "reviewed_at": None,
         "review_note": None,
+        "primary_tech_field": "ai",
+        "trl": 5,
     }
 
 
@@ -114,8 +116,9 @@ def test_review_queue_default_filter(admin, db):
 
     assert len(data["items"]) == 1
     assert data["items"][0]["review_status"] == "needs_review"
+    assert data["items"][0]["primary_tech_field"] == "ai"
+    assert data["items"][0]["trl"] == 5
     assert data["pagination"]["total"] == 1
-
     params = db.execute.call_args_list[0].args[1]
 
     assert params["review_status"] == "needs_review"
@@ -207,3 +210,20 @@ def test_review_queue_is_read_only(admin, db):
 
     db.commit.assert_not_called()
     db.rollback.assert_not_called()
+
+
+def test_review_queue_missing_tech_field_and_trl(admin, db):
+    item = sample_item()
+    item["primary_tech_field"] = None
+    item["trl"] = None
+
+    mock_queue(db, total=1, rows=[item])
+
+    response = admin.get(URL)
+
+    assert response.status_code == 200
+
+    data = response.json()["data"]["items"][0]
+
+    assert data["primary_tech_field"] is None
+    assert data["trl"] is None
