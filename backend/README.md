@@ -608,7 +608,9 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 
 管理员重试**不同于** §5.3 的发布者投递失败重试：它针对已执行且状态为 `failed` / `partial` 的任务，必须创建新的 `run_id`，并由 Worker 在新任务 `pipeline_run.config.retry_of` 中记录原任务 ID；原任务记录保持不变。该能力需与 BE2 `retry_of` 接口及 S-18 的 `partial` 重算逻辑联调。
 
-Reranker 状态接口不会暴露模型的服务器绝对路径；缺少本地指标文件时 `offline_evaluation` 为 `null`。S-22 尚未确定反馈重训结果格式，因此当前 `feedback_retraining` 固定为 `null`，待 AI/PM 确定数据源后再对接。
+Reranker 状态接口不会暴露模型的服务器绝对路径。接口尝试读取 `data/interim/s16_final_metrics.json` 获取离线评测摘要。当前 Docker Compose 的 API 容器未挂载该文件，因此在默认容器部署环境中 `offline_evaluation` 返回 `null`；该字段为可选评测摘要，不影响核心业务功能。
+
+S-22 尚未确定反馈重训结果格式，因此当前 `feedback_retraining` 固定为 `null`，待 AI/PM 确定数据源后再对接。
 
 ## 7. 响应格式与错误处理
 
