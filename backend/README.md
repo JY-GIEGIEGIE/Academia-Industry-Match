@@ -373,6 +373,10 @@ S-19 反馈请求包含 `rating`（`useful` / `neutral` / `irrelevant`）、不�
 
 匹配评估单导出接口 `GET /matches/{match_id}/export?format=markdown` 以统一响应信封返回 `filename`、`content_type`、`markdown`；缺失 Reranker 分数或 P1 证据时使用占位内容，不因此拒绝导出。不支持的导出格式返回 422。
 
+管理员审核队列返回成果当前主技术领域（`primary_tech_field`）与技术成熟度（`trl`）；未设置时返回 `null`，供前端展示与审核表单预填。
+
+匹配评估单导出对邮箱及可识别的电话号码进行脱敏，同时保留普通数值指标。仅靠文本格式无法保证识别所有电话号码，敏感联系方式不应包含在公开匹配证据中。
+
 ## 5. 发布与异步匹配
 
 ### 5.1 发布接口
