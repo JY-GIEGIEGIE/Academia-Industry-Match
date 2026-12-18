@@ -373,6 +373,10 @@ S-19 反馈请求包含 `rating`（`useful` / `neutral` / `irrelevant`）、不�
 
 匹配评估单导出接口 `GET /matches/{match_id}/export?format=markdown` 以统一响应信封返回 `filename`、`content_type`、`markdown`；缺失 Reranker 分数或 P1 证据时使用占位内容，不因此拒绝导出。不支持的导出格式返回 422。
 
+管理员审核队列返回成果当前主技术领域（`primary_tech_field`）与技术成熟度（`trl`）；未设置时返回 `null`，供前端展示与审核表单预填。
+
+匹配评估单导出对邮箱及可识别的电话号码进行脱敏，同时保留普通数值指标。仅靠文本格式无法保证识别所有电话号码，敏感联系方式不应包含在公开匹配证据中。
+
 ## 5. 发布与异步匹配
 
 ### 5.1 发布接口
@@ -604,7 +608,9 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 
 管理员重试**不同于** §5.3 的发布者投递失败重试：它针对已执行且状态为 `failed` / `partial` 的任务，必须创建新的 `run_id`，并由 Worker 在新任务 `pipeline_run.config.retry_of` 中记录原任务 ID；原任务记录保持不变。该能力需与 BE2 `retry_of` 接口及 S-18 的 `partial` 重算逻辑联调。
 
-Reranker 状态接口不会暴露模型的服务器绝对路径；缺少本地指标文件时 `offline_evaluation` 为 `null`。S-22 尚未确定反馈重训结果格式，因此当前 `feedback_retraining` 固定为 `null`，待 AI/PM 确定数据源后再对接。
+Reranker 状态接口不会暴露模型的服务器绝对路径。接口尝试读取 `data/interim/s16_final_metrics.json` 获取离线评测摘要。当前 Docker Compose 的 API 容器未挂载该文件，因此在默认容器部署环境中 `offline_evaluation` 返回 `null`；该字段为可选评测摘要，不影响核心业务功能。
+
+S-22 尚未确定反馈重训结果格式，因此当前 `feedback_retraining` 固定为 `null`，待 AI/PM 确定数据源后再对接。
 
 ## 7. 响应格式与错误处理
 

@@ -81,6 +81,8 @@ class ReviewQueueItem(BaseModel):
     reviewed_by: str | None = None
     reviewed_at: datetime | None = None
     review_note: str | None = None
+    primary_tech_field: str | None = None
+    trl: int | None = None
 
 
 class Pagination(BaseModel):
@@ -387,7 +389,21 @@ def list_review_queue(
                 a.published_at,
                 a.reviewed_by,
                 a.reviewed_at,
-                a.review_note
+                a.review_note,
+                (
+                    SELECT t.code
+                    FROM achievement_tag AS t
+                    WHERE t.achievement_id = a.achievement_id
+                      AND t.dimension = 'tech_field'
+                      AND t.is_primary = true
+                    LIMIT 1
+                ) AS primary_tech_field,
+                (
+                    SELECT e.trl
+                    FROM achievement_extraction AS e
+                    WHERE e.achievement_id = a.achievement_id
+                    LIMIT 1
+                ) AS trl
             FROM achievement AS a
             WHERE a.review_status = :review_status
             ORDER BY
