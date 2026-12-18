@@ -64,11 +64,7 @@ def _capture_statuses(
 ):
     with mock.patch.object(tasks, "_set_status") as set_status:
         with mock.patch.object(tasks, "match_loader") as loader:
-            # 目标已有向量 → 不进入在线抽取分支，专测 retry_of 透传。
-            loader.load_matching_inputs.return_value = {
-                "ach_vectors": {"obj_1": [0.0] * 1024},
-                "demand_vectors": {"obj_1": [0.0] * 1024},
-            }
+            loader.load_matching_inputs.return_value = {}
             with mock.patch.object(
                 tasks,
                 "_compute_b2_matches",

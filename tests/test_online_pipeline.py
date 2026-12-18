@@ -2,6 +2,8 @@
 
 from unittest import mock
 
+import pytest
+
 from backend.services import online_pipeline
 from backend.tasks import _run_match
 
@@ -120,7 +122,8 @@ def test_run_match_new_object_auto_extracts():
         mock.patch("backend.tasks._connect"),
         mock.patch("backend.tasks.online_pipeline.extract_object", return_value=("画像", "capability_profile")) as extract,
         mock.patch("backend.tasks.online_pipeline.embed_object") as embed,
-        mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={"ach_vectors": {}}) as load,
+        mock.patch("backend.tasks.match_loader.load_matching_inputs",
+                   return_value={"ach_primary": {"ach_new": {"code": "electrolyte"}}, "ach_vectors": {}}) as load,
         mock.patch("backend.tasks._compute_b2_matches", return_value=[]),
         mock.patch("backend.tasks._existing_match_ids", return_value=set()),
     ):
@@ -141,7 +144,8 @@ def test_run_match_existing_object_skips_extraction():
         mock.patch("backend.tasks._connect"),
         mock.patch("backend.tasks.online_pipeline.extract_object") as extract,
         mock.patch("backend.tasks.online_pipeline.embed_object") as embed,
-        mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={"demand_vectors": {"dem_1": [0.1] * 1024}}),
+        mock.patch("backend.tasks.match_loader.load_matching_inputs",
+                   return_value={"demands": [{"demand_id": "dem_1"}], "demand_vectors": {"dem_1": [0.1] * 1024}}),
         mock.patch("backend.tasks._compute_b2_matches", return_value=[]),
         mock.patch("backend.tasks._existing_match_ids", return_value=set()),
     ):
@@ -153,7 +157,7 @@ def test_run_match_existing_object_skips_extraction():
     assert steps[:2] == ["queued", "matching_b2"]
 
 
-# 6. _run_match：已有向量但源文本在向量化后被编辑 → 重新抽取 + 向量化
+# 6. _run_match：已有向量但源文本在向量化后被编辑过 → 重跑 extracting/embedding
 def test_run_match_edited_object_refreshes_vectors():
     with (
         mock.patch("backend.tasks._set_status") as set_status,
@@ -161,7 +165,8 @@ def test_run_match_edited_object_refreshes_vectors():
         mock.patch("backend.tasks._online_refresh_needed", return_value=True),
         mock.patch("backend.tasks.online_pipeline.extract_object", return_value=("画像", "capability_profile")) as extract,
         mock.patch("backend.tasks.online_pipeline.embed_object") as embed,
-        mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={"demand_vectors": {"dem_1": [0.1] * 1024}}),
+        mock.patch("backend.tasks.match_loader.load_matching_inputs",
+                   return_value={"demands": [{"demand_id": "dem_1"}], "demand_vectors": {"dem_1": [0.1] * 1024}}),
         mock.patch("backend.tasks._compute_b2_matches", return_value=[]),
         mock.patch("backend.tasks._existing_match_ids", return_value=set()),
     ):
@@ -173,7 +178,23 @@ def test_run_match_edited_object_refreshes_vectors():
     assert steps == ["queued", "extracting", "embedding", "matching_b2", "matching_p1", "done"]
 
 
-# 7. needs_refresh：updated_at 晚于向量 created_at 才需要刷新
+# 7. _run_match：未知对象不做在线抽取，仍以 MatchObjectNotFound 失败
+def test_run_match_unknown_object_skips_online_extraction():
+    with (
+        mock.patch("backend.tasks._set_status") as set_status,
+        mock.patch("backend.tasks._connect"),
+        mock.patch("backend.tasks.online_pipeline.extract_object") as extract,
+        mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={}),
+        mock.patch("backend.tasks._compute_b2_matches", side_effect=LookupError("missing")),
+    ):
+        with pytest.raises(LookupError):
+            _run_match("demand", "dem_missing", "run_missing", "v0.1.2", None)
+
+    extract.assert_not_called()
+    assert any(c.args[1] == "failed" for c in set_status.call_args_list)
+
+
+# 8. needs_refresh：updated_at 晚于向量 created_at 才需要刷新
 def test_needs_refresh_compares_updated_at_with_embedding_time():
     from datetime import datetime, timezone
 

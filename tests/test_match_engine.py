@@ -192,9 +192,8 @@ class TestCeleryTasks(unittest.TestCase):
             {"match_id": "match_dem_001_ach_002", "achievement_id": "ach_002", "demand_id": "dem_001", "total_score": 70},
         ]
         # _run_match(object_type, object_id, run_id, version)
-        # 目标已有向量 → 不触发在线抽取；这里只验证写 match_score 的幂等。
         with mock.patch("backend.tasks._set_status"), \
-             mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={"demand_vectors": {"dem_001": [0.0] * 1024}}), \
+             mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={}), \
              mock.patch("backend.tasks._connect"), \
              mock.patch("backend.tasks._compute_b2_matches", return_value=matches), \
              mock.patch("backend.tasks._p1_rerank", return_value=False), \
@@ -211,13 +210,8 @@ class TestCeleryTasks(unittest.TestCase):
 
     def test_unknown_object_is_failed_not_success_zero(self):
         """未知发布对象必须失败，不能写成 success 0。"""
-        # 让对象带着向量进入 B2，避免走在线抽取分支；失败由 _compute_b2_matches 抛出。
         with mock.patch("backend.tasks._set_status") as set_status, \
-             mock.patch(
-                 "backend.tasks.match_loader.load_matching_inputs",
-                 return_value={"demand_vectors": {"dem_missing": [0.0] * 1024}},
-             ), \
-             mock.patch("backend.tasks._connect"), \
+             mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={}), \
              mock.patch("backend.tasks._compute_b2_matches", side_effect=MatchObjectNotFound("missing")):
             with self.assertRaises(MatchObjectNotFound):
                 _run_match("demand", "dem_missing", "run_missing", "v0.1.2")

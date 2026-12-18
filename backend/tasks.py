@@ -315,11 +315,18 @@ def _run_match(
         # 从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
         inputs = match_loader.load_matching_inputs()
 
-        # 自动判定：目标缺向量（新建/尚未抽取），或向量化之后源文本又被编辑过 →
-        # 先在线抽取 + 向量化，再重新加载继续匹配。存量绑定已有向量且未编辑，直接进 B2。
-        vec_key = "ach_vectors" if object_type == "achievement" else "demand_vectors"
-        needs_extraction = object_id not in inputs.get(vec_key, {}) or _online_refresh_needed(
-            object_type, object_id
+        # 自动判定：对象「已知」但缺向量（新建/尚未抽取），或已有向量但源文本在向量化后
+        # 被编辑过（编辑触发重算）→ 先在线抽取 + 向量化，再重新加载继续匹配。
+        # 完全未知的对象不做抽取，交给 _compute_b2_matches 报 MatchObjectNotFound。
+        if object_type == "achievement":
+            known = object_id in inputs.get("ach_primary", {})
+            has_vector = object_id in inputs.get("ach_vectors", {})
+        else:
+            known = any(d.get("demand_id") == object_id for d in inputs.get("demands", []))
+            has_vector = object_id in inputs.get("demand_vectors", {})
+
+        needs_extraction = known and (
+            not has_vector or _online_refresh_needed(object_type, object_id)
         )
 
         if needs_extraction:
