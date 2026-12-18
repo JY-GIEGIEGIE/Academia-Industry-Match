@@ -48,6 +48,7 @@ STEP_PROGRESS = {
     "done": 100,
 }
 STEP_MESSAGE = {
+    "queued": "匹配任务已排队，等待 Worker 处理...",
     "extracting": "正在抽取标签、TRL、关键指标与中文能力画像...",
     "embedding": "正在生成 1024 维语义向量并写入向量库...",
     "matching_b2": "正在做标签硬过滤与向量余弦匹配...",
@@ -284,6 +285,19 @@ def _p1_rerank(inputs: dict, matches: list[dict], top_k: int = P1_TOP_K) -> bool
     return p1_failed
 
 
+def _online_refresh_needed(object_type: str, object_id: str) -> bool:
+    """目标已有向量，但源文本在向量化之后被编辑过时返回 True。
+
+    判定异常一律按「不需要」处理，不阻断匹配。
+    """
+    try:
+        with _connect() as conn:
+            return online_pipeline.needs_refresh(conn, object_type, object_id)
+    except Exception:  # noqa: BLE001
+        logger.exception("online refresh detection failed: %s %s", object_type, object_id)
+        return False
+
+
 def _run_match(
     object_type: str,
     object_id: str,
@@ -295,22 +309,20 @@ def _run_match(
     _set_status(
         run_id,
         "running",
-        config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of),
+        config=_step_config(object_type, object_id, version, "disabled", "queued", retry_of),
     )
     try:
         # 从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
         inputs = match_loader.load_matching_inputs()
 
-        # 自动判定：目标「已知（有主标签/在需求列表）但缺向量」→ 先在线抽取 + 向量化，再重新加载；
-        # 完全未知的对象不抽取，交给 _compute_b2_matches 报 MatchObjectNotFound。
-        if object_type == "achievement":
-            known = object_id in inputs.get("ach_primary", {})
-            has_vector = object_id in inputs.get("ach_vectors", {})
-        else:
-            known = any(d.get("demand_id") == object_id for d in inputs.get("demands", []))
-            has_vector = object_id in inputs.get("demand_vectors", {})
+        # 自动判定：目标缺向量（新建/尚未抽取），或向量化之后源文本又被编辑过 →
+        # 先在线抽取 + 向量化，再重新加载继续匹配。存量绑定已有向量且未编辑，直接进 B2。
+        vec_key = "ach_vectors" if object_type == "achievement" else "demand_vectors"
+        needs_extraction = object_id not in inputs.get(vec_key, {}) or _online_refresh_needed(
+            object_type, object_id
+        )
 
-        if known and not has_vector:
+        if needs_extraction:
             _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "extracting", retry_of))
             with _connect() as conn:
                 text, text_type = online_pipeline.extract_object(conn, object_type, object_id, version, run_id)
@@ -319,9 +331,9 @@ def _run_match(
             with _connect() as conn:
                 online_pipeline.embed_object(conn, object_type, object_id, text, text_type, version)
 
-            _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of))
             inputs = match_loader.load_matching_inputs()
 
+        _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of))
         matches = _compute_b2_matches(inputs, object_type, object_id, version)
         match_ids = [m["match_id"] for m in matches]
         with _connect() as conn:

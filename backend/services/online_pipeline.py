@@ -157,6 +157,48 @@ def _upsert_embedding(
 
 
 # ---------------------------------------------------------------------------
+# 编辑后是否需要重跑前置步骤
+# ---------------------------------------------------------------------------
+def needs_refresh(conn, object_type: str, object_id: str) -> bool:
+    """源文本在最近一次向量化之后被改过（编辑触发重算）时返回 True。
+
+    判据：`achievement.updated_at` / `demand.updated_at` 晚于该对象
+    `capability_profile` / `need_profile` 向量的 `created_at`。
+    没有行、没有向量或比较失败时返回 False（由调用方按缺向量另行判定）。
+    """
+    table, id_column, text_type = (
+        ("achievement", "achievement_id", "capability_profile")
+        if object_type == "achievement"
+        else ("demand", "demand_id", "need_profile")
+    )
+    sql = f"""
+        SELECT o.updated_at, e.created_at
+        FROM {table} AS o
+        LEFT JOIN embedding AS e
+               ON e.object_type = %s
+              AND e.object_id = o.{id_column}
+              AND e.text_type = %s
+              AND e.model = %s
+              AND e.dim = %s
+        WHERE o.{id_column} = %s
+        ORDER BY e.created_at DESC
+        LIMIT 1
+    """
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, (object_type, text_type, EMBEDDING_MODEL, EMBEDDING_DIM, object_id))
+            row = cur.fetchone()
+        if not row:
+            return False
+        updated_at, embedded_at = row
+        if updated_at is None or embedded_at is None:
+            return False
+        return updated_at > embedded_at
+    except Exception:  # noqa: BLE001 —— 判定失败不阻断匹配
+        return False
+
+
+# ---------------------------------------------------------------------------
 # 抽取（extracting）
 # ---------------------------------------------------------------------------
 def _read_achievement(conn, achievement_id: str) -> dict | None:

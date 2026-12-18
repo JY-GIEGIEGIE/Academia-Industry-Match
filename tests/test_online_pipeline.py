@@ -120,8 +120,7 @@ def test_run_match_new_object_auto_extracts():
         mock.patch("backend.tasks._connect"),
         mock.patch("backend.tasks.online_pipeline.extract_object", return_value=("画像", "capability_profile")) as extract,
         mock.patch("backend.tasks.online_pipeline.embed_object") as embed,
-        mock.patch("backend.tasks.match_loader.load_matching_inputs",
-                   return_value={"ach_primary": {"ach_new": {"code": "electrolyte"}}, "ach_vectors": {}}) as load,
+        mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={"ach_vectors": {}}) as load,
         mock.patch("backend.tasks._compute_b2_matches", return_value=[]),
         mock.patch("backend.tasks._existing_match_ids", return_value=set()),
     ):
@@ -132,7 +131,7 @@ def test_run_match_new_object_auto_extracts():
     assert embed.call_count == 1
     assert load.call_count == 2  # 初载 + 抽取后重载
     steps = [c.kwargs["config"]["step"] for c in set_status.call_args_list]
-    assert steps == ["matching_b2", "extracting", "embedding", "matching_b2", "matching_p1", "done"]
+    assert steps == ["queued", "extracting", "embedding", "matching_b2", "matching_p1", "done"]
 
 
 # 5. _run_match：存量对象已有向量 → 跳过前置步骤
@@ -142,8 +141,7 @@ def test_run_match_existing_object_skips_extraction():
         mock.patch("backend.tasks._connect"),
         mock.patch("backend.tasks.online_pipeline.extract_object") as extract,
         mock.patch("backend.tasks.online_pipeline.embed_object") as embed,
-        mock.patch("backend.tasks.match_loader.load_matching_inputs",
-                   return_value={"demands": [{"demand_id": "dem_1"}], "demand_vectors": {"dem_1": [0.1] * 1024}}),
+        mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={"demand_vectors": {"dem_1": [0.1] * 1024}}),
         mock.patch("backend.tasks._compute_b2_matches", return_value=[]),
         mock.patch("backend.tasks._existing_match_ids", return_value=set()),
     ):
@@ -152,4 +150,43 @@ def test_run_match_existing_object_skips_extraction():
     extract.assert_not_called()
     embed.assert_not_called()
     steps = [c.kwargs["config"]["step"] for c in set_status.call_args_list]
-    assert steps[0] == "matching_b2"
+    assert steps[:2] == ["queued", "matching_b2"]
+
+
+# 6. _run_match：已有向量但源文本在向量化后被编辑 → 重新抽取 + 向量化
+def test_run_match_edited_object_refreshes_vectors():
+    with (
+        mock.patch("backend.tasks._set_status") as set_status,
+        mock.patch("backend.tasks._connect"),
+        mock.patch("backend.tasks._online_refresh_needed", return_value=True),
+        mock.patch("backend.tasks.online_pipeline.extract_object", return_value=("画像", "capability_profile")) as extract,
+        mock.patch("backend.tasks.online_pipeline.embed_object") as embed,
+        mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={"demand_vectors": {"dem_1": [0.1] * 1024}}),
+        mock.patch("backend.tasks._compute_b2_matches", return_value=[]),
+        mock.patch("backend.tasks._existing_match_ids", return_value=set()),
+    ):
+        _run_match("demand", "dem_1", "run_3", "v0.1.2", None)
+
+    extract.assert_called_once()
+    embed.assert_called_once()
+    steps = [c.kwargs["config"]["step"] for c in set_status.call_args_list]
+    assert steps == ["queued", "extracting", "embedding", "matching_b2", "matching_p1", "done"]
+
+
+# 7. needs_refresh：updated_at 晚于向量 created_at 才需要刷新
+def test_needs_refresh_compares_updated_at_with_embedding_time():
+    from datetime import datetime, timezone
+
+    conn = _conn()
+    cur = _cursor(conn)
+    earlier = datetime(2026, 12, 17, tzinfo=timezone.utc)
+    later = datetime(2026, 12, 18, tzinfo=timezone.utc)
+
+    cur.fetchone.return_value = (later, earlier)
+    assert online_pipeline.needs_refresh(conn, "achievement", "ach_1") is True
+
+    cur.fetchone.return_value = (earlier, later)
+    assert online_pipeline.needs_refresh(conn, "achievement", "ach_1") is False
+
+    cur.fetchone.return_value = (later, None)
+    assert online_pipeline.needs_refresh(conn, "demand", "dem_1") is False

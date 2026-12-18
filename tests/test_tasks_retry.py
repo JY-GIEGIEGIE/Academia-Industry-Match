@@ -64,7 +64,11 @@ def _capture_statuses(
 ):
     with mock.patch.object(tasks, "_set_status") as set_status:
         with mock.patch.object(tasks, "match_loader") as loader:
-            loader.load_matching_inputs.return_value = {}
+            # 目标已有向量 → 不进入在线抽取分支，专测 retry_of 透传。
+            loader.load_matching_inputs.return_value = {
+                "ach_vectors": {"obj_1": [0.0] * 1024},
+                "demand_vectors": {"obj_1": [0.0] * 1024},
+            }
             with mock.patch.object(
                 tasks,
                 "_compute_b2_matches",
@@ -113,7 +117,7 @@ def test_run_match_without_retry_of_has_no_key():
         assert cfg["object_type"] == "demand"
         assert cfg["object_id"] == "obj_1"
         assert cfg["version"] == "v0.1.2"
-        assert cfg["step"] in {"matching_b2", "matching_p1", "done"}
+        assert cfg["step"] in {"queued", "matching_b2", "matching_p1", "done"}
 
 
 def test_reranking_step_also_carries_retry_of():

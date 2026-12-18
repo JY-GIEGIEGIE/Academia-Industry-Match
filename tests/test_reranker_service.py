@@ -129,7 +129,10 @@ def test_run_match_persists_dual_scores(monkeypatch):
 
     with (
         mock.patch("backend.tasks._set_status") as set_status,
-        mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={}),
+        mock.patch(
+            "backend.tasks.match_loader.load_matching_inputs",
+            return_value={"demand_vectors": {"dem_001": [0.0] * 1024}},
+        ),
         mock.patch("backend.tasks._connect"),
         mock.patch("backend.tasks._compute_b2_matches", return_value=matches),
         mock.patch("backend.tasks._p1_rerank", side_effect=fake_p1),
