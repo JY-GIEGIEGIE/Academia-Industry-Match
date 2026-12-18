@@ -301,9 +301,16 @@ def _run_match(
         # 从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
         inputs = match_loader.load_matching_inputs()
 
-        # 自动判定：目标缺少向量（新建/尚未抽取）→ 先在线抽取 + 向量化，再重新加载继续匹配。
-        vec_key = "ach_vectors" if object_type == "achievement" else "demand_vectors"
-        if object_id not in inputs[vec_key]:
+        # 自动判定：目标「已知（有主标签/在需求列表）但缺向量」→ 先在线抽取 + 向量化，再重新加载；
+        # 完全未知的对象不抽取，交给 _compute_b2_matches 报 MatchObjectNotFound。
+        if object_type == "achievement":
+            known = object_id in inputs.get("ach_primary", {})
+            has_vector = object_id in inputs.get("ach_vectors", {})
+        else:
+            known = any(d.get("demand_id") == object_id for d in inputs.get("demands", []))
+            has_vector = object_id in inputs.get("demand_vectors", {})
+
+        if known and not has_vector:
             _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "extracting", retry_of))
             with _connect() as conn:
                 text, text_type = online_pipeline.extract_object(conn, object_type, object_id, version, run_id)

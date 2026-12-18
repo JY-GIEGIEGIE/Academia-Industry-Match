@@ -120,7 +120,8 @@ def test_run_match_new_object_auto_extracts():
         mock.patch("backend.tasks._connect"),
         mock.patch("backend.tasks.online_pipeline.extract_object", return_value=("画像", "capability_profile")) as extract,
         mock.patch("backend.tasks.online_pipeline.embed_object") as embed,
-        mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={"ach_vectors": {}}) as load,
+        mock.patch("backend.tasks.match_loader.load_matching_inputs",
+                   return_value={"ach_primary": {"ach_new": {"code": "electrolyte"}}, "ach_vectors": {}}) as load,
         mock.patch("backend.tasks._compute_b2_matches", return_value=[]),
         mock.patch("backend.tasks._existing_match_ids", return_value=set()),
     ):
@@ -141,7 +142,8 @@ def test_run_match_existing_object_skips_extraction():
         mock.patch("backend.tasks._connect"),
         mock.patch("backend.tasks.online_pipeline.extract_object") as extract,
         mock.patch("backend.tasks.online_pipeline.embed_object") as embed,
-        mock.patch("backend.tasks.match_loader.load_matching_inputs", return_value={"demand_vectors": {"dem_1": [0.1] * 1024}}),
+        mock.patch("backend.tasks.match_loader.load_matching_inputs",
+                   return_value={"demands": [{"demand_id": "dem_1"}], "demand_vectors": {"dem_1": [0.1] * 1024}}),
         mock.patch("backend.tasks._compute_b2_matches", return_value=[]),
         mock.patch("backend.tasks._existing_match_ids", return_value=set()),
     ):
