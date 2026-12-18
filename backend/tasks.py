@@ -290,37 +290,31 @@ def _run_match(
     run_id: str | None,
     version: str,
     retry_of: str | None = None,
-    needs_extraction: bool = False,
 ) -> dict:
     run_id = run_id or f"match-{object_type}-{object_id}-{_now():%Y%m%d%H%M%S}"
-    first_step = "extracting" if needs_extraction else "matching_b2"
     _set_status(
         run_id,
         "running",
-        config=_step_config(object_type, object_id, version, "disabled", first_step, retry_of),
+        config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of),
     )
     try:
-        if needs_extraction:
-            # 1) extracting：标签/TRL/指标/材料体系/中文能力画像落库（关联 pipeline_run(run_id)）
+        # 从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
+        inputs = match_loader.load_matching_inputs()
+
+        # 自动判定：目标缺少向量（新建/尚未抽取）→ 先在线抽取 + 向量化，再重新加载继续匹配。
+        vec_key = "ach_vectors" if object_type == "achievement" else "demand_vectors"
+        if object_id not in inputs[vec_key]:
+            _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "extracting", retry_of))
             with _connect() as conn:
                 text, text_type = online_pipeline.extract_object(conn, object_type, object_id, version, run_id)
 
-            # 2) embedding：1024 维向量写入 embedding
-            _set_status(
-                run_id,
-                "running",
-                config=_step_config(object_type, object_id, version, "disabled", "embedding", retry_of),
-            )
+            _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "embedding", retry_of))
             with _connect() as conn:
                 online_pipeline.embed_object(conn, object_type, object_id, text, text_type, version)
 
-        # 3) matching_b2：从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
-        _set_status(
-            run_id,
-            "running",
-            config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of),
-        )
-        inputs = match_loader.load_matching_inputs()
+            _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of))
+            inputs = match_loader.load_matching_inputs()
+
         matches = _compute_b2_matches(inputs, object_type, object_id, version)
         match_ids = [m["match_id"] for m in matches]
         with _connect() as conn:
@@ -376,10 +370,9 @@ def run_match_for_achievement(
     run_id: str | None = None,
     version: str = DATASET_VERSION,
     retry_of: str | None = None,
-    needs_extraction: bool = False,
 ):
-    """对一条成果与全量异侧需求做 extracting→embedding→B2→[reranking]→P1，幂等写 match_score。"""
-    return _run_match("achievement", achievement_id, run_id, version, retry_of, needs_extraction)
+    """对一条成果与全量异侧需求做 B2 + P1；缺向量时自动先在线抽取+向量化。幂等写 match_score。"""
+    return _run_match("achievement", achievement_id, run_id, version, retry_of)
 
 
 @celery_app.task(bind=True, name="backend.tasks.run_match_for_demand")
@@ -389,7 +382,6 @@ def run_match_for_demand(
     run_id: str | None = None,
     version: str = DATASET_VERSION,
     retry_of: str | None = None,
-    needs_extraction: bool = False,
 ):
-    """对一条需求与全量异侧成果做 extracting→embedding→B2→[reranking]→P1，幂等写 match_score。"""
-    return _run_match("demand", demand_id, run_id, version, retry_of, needs_extraction)
+    """对一条需求与全量异侧成果做 B2 + P1；缺向量时自动先在线抽取+向量化。幂等写 match_score。"""
+    return _run_match("demand", demand_id, run_id, version, retry_of)

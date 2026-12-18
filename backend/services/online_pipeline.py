@@ -140,8 +140,12 @@ def _upsert_embedding(
                 (embedding_id, object_type, object_id, text_type, model, dim,
                  text_hash, vector, dataset_version, created_at)
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s::vector, %s, %s)
-            ON CONFLICT (object_type, object_id, text_type, model, text_hash) DO UPDATE SET
-                vector = EXCLUDED.vector,
+            ON CONFLICT (embedding_id) DO UPDATE SET
+                text_hash = EXCLUDED.text_hash,
+                model = EXCLUDED.model,
+                dim = EXCLUDED.dim,
+                "vector" = EXCLUDED."vector",
+                dataset_version = EXCLUDED.dataset_version,
                 created_at = EXCLUDED.created_at
             """,
             (
@@ -221,6 +225,16 @@ def _compose_need_profile(demand: dict) -> str:
     return "。".join(parts)
 
 
+def _human_tag_keys(conn, achievement_id: str) -> set[tuple[str, str]]:
+    """用户手工指定过的标签 (dimension, code)；Worker 不覆盖、不降级这些标签。"""
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT dimension, code FROM achievement_tag WHERE achievement_id = %s AND method = 'human'",
+            (achievement_id,),
+        )
+        return {(row[0], row[1]) for row in cur.fetchall()}
+
+
 def _extract_achievement(conn, achievement_id: str, dataset_version: str, run_id: str) -> tuple[str, str]:
     ach = _read_achievement(conn, achievement_id)
     if ach is None:
@@ -235,10 +249,13 @@ def _extract_achievement(conn, achievement_id: str, dataset_version: str, run_id
         dataset_version=dataset_version, run_id=run_id,
     )
 
-    # 次标签：跳过主 tech_field（API 已在创建事务内写入 method='human' 主标签）。
+    # 次标签：跳过用户手工标签（含主 tech_field）与 LLM 主 tech_field，只补充 LLM 次标签。
+    human_keys = _human_tag_keys(conn, achievement_id)
     for tag in labeled["tags"]:
+        if (tag["dimension"], tag["code"]) in human_keys:
+            continue  # 不覆盖/降级用户手工标签（主 tech_field、手工场景、手工合作模式）
         if tag["dimension"] == "tech_field" and tag["is_primary"]:
-            continue
+            continue  # 不写 LLM 主 tech_field（以用户主方向为准）
         _upsert_tag(conn, tag)
 
     _upsert_extraction(conn, labeled["extraction"])
