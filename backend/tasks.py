@@ -27,7 +27,7 @@ for _p in (str(_ROOT), str(_DATA_SCRIPT_DIR)):
         sys.path.insert(0, _p)
 
 from backend.db_guard import assert_writable_db
-from backend.services import match_loader
+from backend.services import match_loader, online_pipeline
 from backend.services.reranker import rerank_matches, reranker_enabled
 from backend.worker import celery_app
 from scripts.common.llm_client import DashScopeClient
@@ -48,6 +48,8 @@ STEP_PROGRESS = {
     "done": 100,
 }
 STEP_MESSAGE = {
+    "extracting": "正在抽取标签、TRL、关键指标与中文能力画像...",
+    "embedding": "正在生成 1024 维语义向量并写入向量库...",
     "matching_b2": "正在做标签硬过滤与向量余弦匹配...",
     "reranking": "正在做 S-16 精排...",
     "matching_p1": "正在做 LLM 精排与风险/证据生成...",
@@ -288,15 +290,36 @@ def _run_match(
     run_id: str | None,
     version: str,
     retry_of: str | None = None,
+    needs_extraction: bool = False,
 ) -> dict:
     run_id = run_id or f"match-{object_type}-{object_id}-{_now():%Y%m%d%H%M%S}"
+    first_step = "extracting" if needs_extraction else "matching_b2"
     _set_status(
         run_id,
         "running",
-        config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of),
+        config=_step_config(object_type, object_id, version, "disabled", first_step, retry_of),
     )
     try:
-        # 从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
+        if needs_extraction:
+            # 1) extracting：标签/TRL/指标/材料体系/中文能力画像落库（关联 pipeline_run(run_id)）
+            with _connect() as conn:
+                text, text_type = online_pipeline.extract_object(conn, object_type, object_id, version, run_id)
+
+            # 2) embedding：1024 维向量写入 embedding
+            _set_status(
+                run_id,
+                "running",
+                config=_step_config(object_type, object_id, version, "disabled", "embedding", retry_of),
+            )
+            with _connect() as conn:
+                online_pipeline.embed_object(conn, object_type, object_id, text, text_type, version)
+
+        # 3) matching_b2：从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
+        _set_status(
+            run_id,
+            "running",
+            config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of),
+        )
         inputs = match_loader.load_matching_inputs()
         matches = _compute_b2_matches(inputs, object_type, object_id, version)
         match_ids = [m["match_id"] for m in matches]
@@ -353,9 +376,10 @@ def run_match_for_achievement(
     run_id: str | None = None,
     version: str = DATASET_VERSION,
     retry_of: str | None = None,
+    needs_extraction: bool = False,
 ):
-    """对一条成果与全量异侧需求做 B2 + P1，幂等写 match_score。"""
-    return _run_match("achievement", achievement_id, run_id, version, retry_of)
+    """对一条成果与全量异侧需求做 extracting→embedding→B2→[reranking]→P1，幂等写 match_score。"""
+    return _run_match("achievement", achievement_id, run_id, version, retry_of, needs_extraction)
 
 
 @celery_app.task(bind=True, name="backend.tasks.run_match_for_demand")
@@ -365,6 +389,7 @@ def run_match_for_demand(
     run_id: str | None = None,
     version: str = DATASET_VERSION,
     retry_of: str | None = None,
+    needs_extraction: bool = False,
 ):
-    """对一条需求与全量异侧成果做 B2 + P1，幂等写 match_score。"""
-    return _run_match("demand", demand_id, run_id, version, retry_of)
+    """对一条需求与全量异侧成果做 extracting→embedding→B2→[reranking]→P1，幂等写 match_score。"""
+    return _run_match("demand", demand_id, run_id, version, retry_of, needs_extraction)
