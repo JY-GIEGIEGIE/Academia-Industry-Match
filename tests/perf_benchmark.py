@@ -64,9 +64,12 @@ async def run_load(
     """Keep `concurrency` requests in flight until `duration` elapses."""
     latencies: list[float] = []
     counters = {"ok": 0, "client_error": 0, "server_error": 0, "timeout": 0}
-    deadline = time.monotonic() + duration
 
     async with httpx.AsyncClient(timeout=timeout) as client:
+        # Start the clock after the client is set up: on Windows the first
+        # AsyncClient() takes ~4s (SSL context), which swallows smoke's 3s.
+        deadline = time.monotonic() + duration
+
         async def worker() -> None:
             while time.monotonic() < deadline:
                 started = time.perf_counter()
