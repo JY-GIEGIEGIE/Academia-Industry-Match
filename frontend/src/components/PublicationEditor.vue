@@ -4,11 +4,13 @@ import { productApi, ApiError } from '../api'
 import { apiMessage } from '../api/message'
 import type { Achievement, Demand, Taxonomy, AchievementInput } from '../types'
 import {
+  abstractTooShort,
   achievementBody,
   submitEdit,
   demandBody,
   editable,
   importedFields,
+  missingDoiAbstract,
   pdfError,
   validateEditor,
 } from '../utils/publication'
@@ -26,6 +28,8 @@ const emit = defineEmits<{
 const editor = ref(editable(props.record))
 const source = ref<AchievementInput['source']>('user_manual'),
   sourceId = ref<string>()
+const doiMissingAbstract = ref(false)
+const abstractInput = ref<{ focus: () => void }>()
 const filePicker = ref<HTMLInputElement>()
 const method = ref('manual'),
   doi = ref(''),
@@ -49,6 +53,7 @@ async function prefill(file?: File) {
       ? productApi.importPdf(file)
       : productApi.importDoi(doi.value.trim()))
     const draft = importedFields(data)
+    doiMissingAbstract.value = missingDoiAbstract(data)
     source.value = draft.source
     sourceId.value = draft.source_id
     excerpt.value = data.source === 'user_pdf' ? data.raw_excerpt : ''
@@ -79,6 +84,11 @@ function selectFile(event: Event) {
 }
 async function submit() {
   if (busy.value) return
+  if (doiMissingAbstract.value && abstractTooShort(editor.value.description)) {
+    error.value = ''
+    abstractInput.value?.focus()
+    return
+  }
   error.value = validateEditor(editor.value, props.research)
   if (error.value) return
   const record = props.record
@@ -116,6 +126,8 @@ async function submit() {
 }
 function clearDraft() {
   editor.value = editable()
+  doiMissingAbstract.value = false
+  error.value = ''
   source.value = 'user_manual'
   sourceId.value = undefined
   excerpt.value = ''
@@ -172,6 +184,13 @@ function addMetric() {
           >清空草案</el-button
         >
       </p>
+      <el-alert
+        v-if="doiMissingAbstract && abstractTooShort(editor.description)"
+        type="warning"
+        title="OpenAlex 未提供摘要，请在「原文摘要」中手动补充至少 30 个字符后再发布。"
+        :closable="false"
+        show-icon
+      />
       <details v-if="excerpt">
         <summary>查看提取原文</summary>
         {{ excerpt }}
@@ -200,6 +219,7 @@ function addMetric() {
       </div>
       <el-form-item :label="research ? '原文摘要' : '技术痛点'" required
         ><el-input
+          ref="abstractInput"
           v-model="editor.description"
           type="textarea"
           :rows="5"
