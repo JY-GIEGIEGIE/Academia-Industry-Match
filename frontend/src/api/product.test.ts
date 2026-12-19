@@ -4,11 +4,13 @@ import { ApiError } from './error'
 import { apiMessage } from './message'
 import { isContactRevealed, normalizeIntentContact } from './contact'
 import {
+  abstractTooShort,
   achievementBody,
   changes,
   demandBody,
   editable,
   importedFields,
+  missingDoiAbstract,
   pdfError,
   validateEditor,
   submitEdit,
@@ -185,6 +187,41 @@ describe('v0.3.0 account and publication', () => {
     const body = importedFields(draft)
     expect(body).toMatchObject({ source_id: 'W1', doi: draft.doi, type: 'article' })
     expect(body).not.toHaveProperty('authors')
+  })
+  it('TC-11: keeps a DOI draft without an abstract and requires 30 characters before creation', async () => {
+    const doi = '10.48550/arXiv.1606.00546'
+    const { api, fetch } = client({
+      source: 'openalex',
+      source_id: 'W2408679248',
+      doi,
+      title_original: 'Wind forecasting',
+      abstract_original: '',
+    })
+    const { data } = await api.importDoi(doi)
+    expect(missingDoiAbstract(data)).toBe(true)
+    expect(missingDoiAbstract({ ...data, abstract_original: 'Existing abstract' })).toBe(false)
+    const draft = importedFields(data)
+    expect(draft).toMatchObject({
+      source: 'openalex',
+      source_id: 'W2408679248',
+      doi,
+      abstract_original: '',
+    })
+    const form = {
+      ...editable(),
+      title: draft.title_original,
+      field: 'wind',
+      description: draft.abstract_original,
+    }
+    expect(abstractTooShort(form.description)).toBe(true)
+    expect(validateEditor(form, true)).not.toBe('')
+    form.description = ` ${'风'.repeat(29)} `
+    expect(abstractTooShort(form.description)).toBe(true)
+    expect(validateEditor(form, true)).toContain('30')
+    form.description = form.description.trim() + '电'
+    expect(abstractTooShort(form.description)).toBe(false)
+    expect(validateEditor(form, true)).toBe('')
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
   it('does not convert a valid but unimplemented import into a draft', async () => {
     await expect(client(null, 503).api.importDoi('10.1234/example')).rejects.toMatchObject({
