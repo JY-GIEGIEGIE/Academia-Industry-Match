@@ -113,7 +113,7 @@ def test_run_match_without_retry_of_has_no_key():
         assert cfg["object_type"] == "demand"
         assert cfg["object_id"] == "obj_1"
         assert cfg["version"] == "v0.1.2"
-        assert cfg["step"] in {"matching_b2", "matching_p1", "done"}
+        assert cfg["step"] in {"queued", "matching_b2", "matching_p1", "done"}
 
 
 def test_reranking_step_also_carries_retry_of():

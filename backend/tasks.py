@@ -27,7 +27,7 @@ for _p in (str(_ROOT), str(_DATA_SCRIPT_DIR)):
         sys.path.insert(0, _p)
 
 from backend.db_guard import assert_writable_db
-from backend.services import match_loader
+from backend.services import match_loader, online_pipeline
 from backend.services.reranker import rerank_matches, reranker_enabled
 from backend.worker import celery_app
 from scripts.common.llm_client import DashScopeClient
@@ -48,6 +48,9 @@ STEP_PROGRESS = {
     "done": 100,
 }
 STEP_MESSAGE = {
+    "queued": "匹配任务已排队，等待 Worker 处理...",
+    "extracting": "正在抽取标签、TRL、关键指标与中文能力画像...",
+    "embedding": "正在生成 1024 维语义向量并写入向量库...",
     "matching_b2": "正在做标签硬过滤与向量余弦匹配...",
     "reranking": "正在做 S-16 精排...",
     "matching_p1": "正在做 LLM 精排与风险/证据生成...",
@@ -282,6 +285,19 @@ def _p1_rerank(inputs: dict, matches: list[dict], top_k: int = P1_TOP_K) -> bool
     return p1_failed
 
 
+def _online_refresh_needed(object_type: str, object_id: str) -> bool:
+    """目标已有向量，但源文本在向量化之后被编辑过时返回 True。
+
+    判定异常一律按「不需要」处理，不阻断匹配。
+    """
+    try:
+        with _connect() as conn:
+            return online_pipeline.needs_refresh(conn, object_type, object_id)
+    except Exception:  # noqa: BLE001
+        logger.exception("online refresh detection failed: %s %s", object_type, object_id)
+        return False
+
+
 def _run_match(
     object_type: str,
     object_id: str,
@@ -293,11 +309,38 @@ def _run_match(
     _set_status(
         run_id,
         "running",
-        config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of),
+        config=_step_config(object_type, object_id, version, "disabled", "queued", retry_of),
     )
     try:
         # 从 PostgreSQL（含 pgvector）加载目标与异侧全量数据，不再依赖 JSONL。
         inputs = match_loader.load_matching_inputs()
+
+        # 自动判定：对象「已知」但缺向量（新建/尚未抽取），或已有向量但源文本在向量化后
+        # 被编辑过（编辑触发重算）→ 先在线抽取 + 向量化，再重新加载继续匹配。
+        # 完全未知的对象不做抽取，交给 _compute_b2_matches 报 MatchObjectNotFound。
+        if object_type == "achievement":
+            known = object_id in inputs.get("ach_primary", {})
+            has_vector = object_id in inputs.get("ach_vectors", {})
+        else:
+            known = any(d.get("demand_id") == object_id for d in inputs.get("demands", []))
+            has_vector = object_id in inputs.get("demand_vectors", {})
+
+        needs_extraction = known and (
+            not has_vector or _online_refresh_needed(object_type, object_id)
+        )
+
+        if needs_extraction:
+            _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "extracting", retry_of))
+            with _connect() as conn:
+                text, text_type = online_pipeline.extract_object(conn, object_type, object_id, version, run_id)
+
+            _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "embedding", retry_of))
+            with _connect() as conn:
+                online_pipeline.embed_object(conn, object_type, object_id, text, text_type, version)
+
+            inputs = match_loader.load_matching_inputs()
+
+        _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "disabled", "matching_b2", retry_of))
         matches = _compute_b2_matches(inputs, object_type, object_id, version)
         match_ids = [m["match_id"] for m in matches]
         with _connect() as conn:
@@ -354,7 +397,7 @@ def run_match_for_achievement(
     version: str = DATASET_VERSION,
     retry_of: str | None = None,
 ):
-    """对一条成果与全量异侧需求做 B2 + P1，幂等写 match_score。"""
+    """对一条成果与全量异侧需求做 B2 + P1；缺向量时自动先在线抽取+向量化。幂等写 match_score。"""
     return _run_match("achievement", achievement_id, run_id, version, retry_of)
 
 
@@ -366,5 +409,5 @@ def run_match_for_demand(
     version: str = DATASET_VERSION,
     retry_of: str | None = None,
 ):
-    """对一条需求与全量异侧成果做 B2 + P1，幂等写 match_score。"""
+    """对一条需求与全量异侧成果做 B2 + P1；缺向量时自动先在线抽取+向量化。幂等写 match_score。"""
     return _run_match("demand", demand_id, run_id, version, retry_of)
