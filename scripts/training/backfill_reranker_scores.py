@@ -117,6 +117,7 @@ def main() -> int:
         scores = runtime.score_pairs(pairs)
         updates = []
         skipped = 0
+        version = str(getattr(runtime, "version", RERANKER_VERSION))
         for index, row in enumerate(rows):
             if index not in scores:
                 skipped += 1
@@ -125,7 +126,7 @@ def main() -> int:
                 (
                     round(scores[index] * 100.0, 2),
                     RERANKER_MODEL_NAME,
-                    RERANKER_VERSION,
+                    version,
                     row[0],
                 )
             )

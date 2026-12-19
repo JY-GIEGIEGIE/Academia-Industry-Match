@@ -474,8 +474,9 @@ S-16 弱监督 reranker 作为 **worker 侧可选能力**接入，默认关闭�
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
 | `RERANKER_ENABLED` | `false` | 设为 `true` 时启用 |
-| `RERANKER_MODEL_PATH` | `data/interim/s16_final_model.joblib`（Compose 内为 `/app/data/interim/s16_final_model.joblib`） | 10-seed hybrid 模型 |
-| `AIM_DATA_DIR` | 仓库 `data/`；Compose worker 为 `/app/data` | v0.1.2 processed/eval 数据 |
+| `RERANKER_MODEL_PATH` | `data/interim/s16_final_model.joblib`（Compose 内为 `/app/data/interim/s16_final_model.joblib`） | 10-seed hybrid 模型（可切为 `s16_v2_model.joblib`） |
+| `RERANKER_VERSION` | 空（自动识别） | 可选显式覆盖版本标识；留空时按模型 bundle 或文件名（含 `v2` → `s16-hybrid-v2`）识别 |
+| `AIM_DATA_DIR` | 仓库 `data/`；Compose `api`/`worker` 为 `/app/data` | v0.1.2 processed/eval 与可选评估摘要目录（只读挂载） |
 
 启用流程：
 
@@ -608,9 +609,9 @@ S-16 离线指标：50 对 AUC 0.9364 vs B2 0.8904；360 候选对 AUC 0.9010 vs
 
 管理员重试**不同于** §5.3 的发布者投递失败重试：它针对已执行且状态为 `failed` / `partial` 的任务，必须创建新的 `run_id`，并由 Worker 在新任务 `pipeline_run.config.retry_of` 中记录原任务 ID；原任务记录保持不变。该能力需与 BE2 `retry_of` 接口及 S-18 的 `partial` 重算逻辑联调。
 
-Reranker 状态接口不会暴露模型的服务器绝对路径。接口尝试读取 `data/interim/s16_final_metrics.json` 获取离线评测摘要。当前 Docker Compose 的 API 容器未挂载该文件，因此在默认容器部署环境中 `offline_evaluation` 返回 `null`；该字段为可选评测摘要，不影响核心业务功能。
+Reranker 状态接口不会暴露模型的服务器绝对路径。Compose 的 `api` 服务现已以只读方式挂载 `./data:/app/data:ro` 并透传 `AIM_DATA_DIR` / `RERANKER_*` 环境变量：当 `data/interim/s16_final_metrics.json` 或 `s16_v2_metrics.json` 存在时，接口分别返回 `offline_evaluation` 与 `feedback_retraining` 脱敏摘要；文件缺失时对应字段返回 `null`，不影响核心业务功能。
 
-S-22 尚未确定反馈重训结果格式，因此当前 `feedback_retraining` 固定为 `null`，待 AI/PM 确定数据源后再对接。
+S-22 反馈重训结果摘要包含 `baseline_version`、`candidate_version`、`base_weak_rows`、`feedback_rows_used`、`intent_rows_used`、`excluded_eval_overlaps` 及 `v1`/`v2` 在 50 对 AUC、360 候选对 AUC 与 18 条 query nDCG@10 上的对比值与差值。
 
 ## 7. 响应格式与错误处理
 

@@ -154,3 +154,17 @@ def test_run_match_persists_dual_scores(monkeypatch):
         if "config" in call.kwargs
     ]
     assert any(config.get("reranker") == "s16-hybrid" for config in configs)
+
+
+def test_reranker_version_resolution(monkeypatch, tmp_path):
+    v1_path = tmp_path / "s16_final_model.joblib"
+    v2_path = tmp_path / "s16_v2_model.joblib"
+    monkeypatch.delenv("RERANKER_VERSION", raising=False)
+    monkeypatch.setenv("RERANKER_MODEL_PATH", str(v1_path))
+    assert reranker.reranker_info()["version"] == "s16-hybrid-v1"
+
+    monkeypatch.setenv("RERANKER_MODEL_PATH", str(v2_path))
+    assert reranker.reranker_info()["version"] == "s16-hybrid-v2"
+
+    monkeypatch.setenv("RERANKER_VERSION", "s16-hybrid-custom")
+    assert reranker.reranker_info()["version"] == "s16-hybrid-custom"

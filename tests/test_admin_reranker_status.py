@@ -85,6 +85,11 @@ def test_reranker_status(admin, monkeypatch, enabled):
         "load_reranker_evaluation",
         lambda: None,
     )
+    monkeypatch.setattr(
+        admin_module,
+        "load_feedback_retraining",
+        lambda: None,
+    )
 
     response = admin.get(URL)
 
@@ -117,6 +122,11 @@ def test_offline_evaluation_summary(admin, monkeypatch):
             "b2_query_pair_auc": 0.8620,
         },
     )
+    monkeypatch.setattr(
+        admin_module,
+        "load_feedback_retraining",
+        lambda: None,
+    )
 
     response = admin.get(URL)
 
@@ -136,6 +146,11 @@ def test_does_not_expose_sensitive_paths(admin, monkeypatch):
     monkeypatch.setattr(
         admin_module,
         "load_reranker_evaluation",
+        lambda: None,
+    )
+    monkeypatch.setattr(
+        admin_module,
+        "load_feedback_retraining",
         lambda: None,
     )
 
@@ -158,6 +173,11 @@ def test_endpoint_is_read_only(admin, db, monkeypatch):
         "load_reranker_evaluation",
         lambda: None,
     )
+    monkeypatch.setattr(
+        admin_module,
+        "load_feedback_retraining",
+        lambda: None,
+    )
 
     response = admin.get(URL)
 
@@ -176,8 +196,100 @@ def test_missing_metrics_returns_null(admin, monkeypatch):
         "load_reranker_evaluation",
         lambda: None,
     )
+    monkeypatch.setattr(
+        admin_module,
+        "load_feedback_retraining",
+        lambda: None,
+    )
 
     response = admin.get(URL)
 
     assert response.status_code == 200
     assert response.json()["data"]["offline_evaluation"] is None
+    assert response.json()["data"]["feedback_retraining"] is None
+
+
+def test_feedback_retraining_summary(admin, monkeypatch):
+    mock_info(monkeypatch)
+    monkeypatch.setattr(admin_module, "load_reranker_evaluation", lambda: None)
+    monkeypatch.setattr(
+        admin_module,
+        "load_feedback_retraining",
+        lambda: {
+            "baseline_version": "s16-hybrid-v1",
+            "candidate_version": "s16-hybrid-v2",
+            "base_weak_rows": 1392,
+            "feedback_rows_used": 54,
+            "intent_rows_used": 4,
+            "excluded_eval_overlaps": 2,
+            "v1_pair_auc": 0.9364,
+            "v2_pair_auc": 0.9412,
+            "pair_auc_delta": 0.0048,
+            "v1_query_pair_auc": 0.9010,
+            "v2_query_pair_auc": 0.9055,
+            "query_pair_auc_delta": 0.0045,
+            "v1_query_ndcg_at_10": 0.8465,
+            "v2_query_ndcg_at_10": 0.8510,
+            "query_ndcg_at_10_delta": 0.0045,
+        },
+    )
+
+    response = admin.get(URL)
+    assert response.status_code == 200
+    fb = response.json()["data"]["feedback_retraining"]
+    assert fb["baseline_version"] == "s16-hybrid-v1"
+    assert fb["candidate_version"] == "s16-hybrid-v2"
+    assert fb["excluded_eval_overlaps"] == 2
+    assert fb["v2_pair_auc"] == 0.9412
+
+
+def test_load_feedback_retraining_from_artifact(tmp_path, monkeypatch):
+    import json
+
+    interim = tmp_path / "interim"
+    interim.mkdir()
+    artifact = interim / "s16_v2_metrics.json"
+    artifact.write_bytes(
+        json.dumps(
+            {
+                "baseline_version": "s16-hybrid-v1",
+                "candidate_version": "s16-hybrid-v2",
+                "secret_path": "/private/server/model.joblib",
+                "audit": {
+                    "base_weak_rows": 1392,
+                    "feedback_rows_used": 50,
+                    "intent_pairs_used": 3,
+                    "excluded_eval_overlaps": 2,
+                },
+                "v1": {
+                    "pairs": {"auc": 0.9364},
+                    "query_pairs": {"auc": 0.901},
+                    "queries": {"mean_ndcg_at_10": 0.8465},
+                },
+                "v2": {
+                    "pairs": {"auc": float("nan")},
+                    "query_pairs": {"auc": 0.904},
+                    "queries": {"mean_ndcg_at_10": 0.85},
+                },
+                "comparison": {
+                    "pair_auc_delta": 0.0,
+                    "query_pair_auc_delta": 0.003,
+                    "query_ndcg_at_10_delta": 0.0035,
+                },
+            }
+        ).encode("utf-8")
+    )
+    monkeypatch.setenv("AIM_DATA_DIR", str(tmp_path))
+
+    result = admin_module.load_feedback_retraining()
+    assert result is not None
+    assert result["candidate_version"] == "s16-hybrid-v2"
+    assert result["v2_pair_auc"] is None  # NaN sanitized to None
+    assert result["feedback_rows_used"] == 50
+    assert "secret_path" not in result
+    assert "/private/server/" not in json.dumps(result)
+
+
+def test_load_feedback_retraining_missing_returns_none(tmp_path, monkeypatch):
+    monkeypatch.setenv("AIM_DATA_DIR", str(tmp_path))
+    assert admin_module.load_feedback_retraining() is None

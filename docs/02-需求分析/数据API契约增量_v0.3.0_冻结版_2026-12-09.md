@@ -340,7 +340,7 @@ CREATE INDEX IF NOT EXISTS ix_match_feedback_rating ON match_feedback (rating, u
 - `GET /api/v1/admin/reranker/status`：
   - `data` 包含 `enabled`、`model`、`version`、`supported_dataset_version`、`model_available`、`offline_evaluation`、`feedback_retraining`。
   - `offline_evaluation` 可为 `null`；有评测数据时包含 `pair_auc`、`b2_pair_auc`、`query_ndcg_at_10`、`b2_query_ndcg_at_10`、`query_pair_auc`、`b2_query_pair_auc`。
-  - `feedback_retraining` 当前为 `null`，待 S-22 确定反馈重训结果格式后接入。
+  - `feedback_retraining` 为可选对象或 `null`（S-22 接入：存在 `data/interim/s16_v2_metrics.json` 时返回脱敏对比摘要，含 `baseline_version`、`candidate_version`、`base_weak_rows`、`feedback_rows_used`、`intent_rows_used`、`excluded_eval_overlaps`、`v1_pair_auc`、`v2_pair_auc`、`pair_auc_delta`、`v1_query_pair_auc`、`v2_query_pair_auc`、`query_pair_auc_delta`、`v1_query_ndcg_at_10`、`v2_query_ndcg_at_10`、`query_ndcg_at_10_delta`；文件缺失时返回 `null`）。
   - 不向客户端暴露模型文件的服务器绝对路径。
 
 - **权限边界**：所有 `/api/v1/admin/*` 接口统一使用 `require_role('admin')` 鉴权（未认证返回 `40101`，非管理员返回 `40301`）。管理员拥有全量审核与任务运维权限，但不得代替科研或企业账号发起或确认合作意向。

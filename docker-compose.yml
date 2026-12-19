@@ -63,6 +63,13 @@ services:
       DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
       DASHSCOPE_NATIVE_BASE_URL: ${DASHSCOPE_NATIVE_BASE_URL:-https://dashscope.aliyuncs.com/api/v1}
       QWEN_CHAT_MODEL: ${QWEN_CHAT_MODEL:-qwen3.8-flash}
+      # S-22：只读挂载 data/ 供管理端 /admin/reranker/status 读取模型可用性与评估/重训摘要
+      AIM_DATA_DIR: /app/data
+      RERANKER_ENABLED: ${RERANKER_ENABLED:-false}
+      RERANKER_MODEL_PATH: ${RERANKER_MODEL_PATH:-/app/data/interim/s16_final_model.joblib}
+      RERANKER_VERSION: ${RERANKER_VERSION:-}
+    volumes:
+      - ./data:/app/data:ro
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     depends_on:
@@ -99,6 +106,7 @@ services:
       API_USAGE_LOG: /tmp/api_usage.jsonl
       RERANKER_ENABLED: ${RERANKER_ENABLED:-false}
       RERANKER_MODEL_PATH: ${RERANKER_MODEL_PATH:-/app/data/interim/s16_final_model.joblib}
+      RERANKER_VERSION: ${RERANKER_VERSION:-}
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
       DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
       DASHSCOPE_NATIVE_BASE_URL: ${DASHSCOPE_NATIVE_BASE_URL:-https://dashscope.aliyuncs.com/api/v1}

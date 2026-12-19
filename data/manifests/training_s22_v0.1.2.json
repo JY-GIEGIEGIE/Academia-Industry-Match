@@ -1,0 +1,146 @@
+{
+  "sprint": "2026-12-20",
+  "task": "S-22",
+  "stage": "feedback-retraining",
+  "status": "success",
+  "dataset_version": "v0.1.2",
+  "taxonomy_version": "v0.1",
+  "embedding_model_version": "qwen3.7-text-embedding-flash-1024-v1",
+  "baseline_version": "s16-hybrid-v1",
+  "candidate_version": "s16-hybrid-v2",
+  "feedback_source": "s22_feedback_snapshot.jsonl",
+  "features": 74,
+  "weights": [
+    0.65,
+    0.15,
+    0.2
+  ],
+  "seeds": [
+    20261129,
+    20261130,
+    20261131,
+    20261132,
+    20261133,
+    20261134,
+    20261135,
+    20261136,
+    20261137,
+    20261138
+  ],
+  "audit": {
+    "base_weak_rows": 1392,
+    "feedback_input_rows": 56,
+    "intent_input_rows": 11,
+    "feedback_pairs_used": 52,
+    "feedback_rows_used": 54,
+    "feedback_overrode_weak": 39,
+    "feedback_added_new": 13,
+    "intent_pairs_used": 3,
+    "intent_boosted_feedback": 6,
+    "intent_added_new": 0,
+    "ignored_non_positive_intents": 2,
+    "excluded_eval_overlaps": 2,
+    "excluded_overlap_pairs": [
+      "dem_005|ach_openalex_W4200428349"
+    ],
+    "skipped_unknown_objects": 0,
+    "rating_counts": {
+      "useful": 14,
+      "neutral": 16,
+      "irrelevant": 24
+    },
+    "reason_tag_counts": {
+      "coop_conflict": 6,
+      "evidence_weak": 18,
+      "field_mismatch": 15,
+      "metric_shortfall": 8,
+      "trl_gap": 13
+    },
+    "fused_total_rows": 1405
+  },
+  "metrics": {
+    "frozen_50_pairs": {
+      "b2_auc": 0.8904,
+      "v1_auc": 0.9364,
+      "v2_auc": 0.9452,
+      "delta_v2_minus_v1": 0.0088,
+      "bootstrap_v2_minus_v1": {
+        "mean": 0.009052214567772079,
+        "ci_low": -0.03496503496503489,
+        "ci_high": 0.05691056910569103,
+        "p_positive": 0.6355
+      },
+      "bootstrap_v2_minus_b2": {
+        "mean": 0.05408734237617969,
+        "ci_low": -0.014907520325203275,
+        "ci_high": 0.13623384405781896,
+        "p_positive": 0.9385
+      }
+    },
+    "aux_360_pairs": {
+      "b2_auc": 0.862,
+      "v1_auc": 0.901,
+      "v2_auc": 0.9031,
+      "delta_v2_minus_v1": 0.0021,
+      "bootstrap_v2_minus_v1": {
+        "mean": 0.0019343213072282222,
+        "ci_low": -0.010569949803283091,
+        "ci_high": 0.014168247856843013,
+        "p_positive": 0.624
+      },
+      "bootstrap_v2_minus_b2": {
+        "mean": 0.0412369505641483,
+        "ci_low": 0.010757895539479504,
+        "ci_high": 0.07198306201714791,
+        "p_positive": 0.994
+      }
+    },
+    "query_ndcg_at_10": {
+      "b2": 0.8076,
+      "v1": 0.8465,
+      "v2": 0.857,
+      "delta_v2_minus_v1": 0.0105,
+      "wins_vs_v1": 9,
+      "ties_vs_v1": 3,
+      "losses_vs_v1": 6
+    }
+  },
+  "error_mode_diagnostics": {
+    "unseen_b2_reviews": {
+      "n": 292,
+      "v1_mean": 0.37229369171715654,
+      "v2_mean": 0.3146368968467494,
+      "delta": -0.057656794870407146
+    },
+    "unseen_b2_material_conflict": {
+      "n": 358,
+      "v1_mean": 0.27439409449976043,
+      "v2_mean": 0.23706651131934062,
+      "delta": -0.037327583180419815
+    },
+    "unseen_b2_trl_gap_ge2": {
+      "n": 989,
+      "v1_mean": 0.3457114095971861,
+      "v2_mean": 0.32313489215181795,
+      "delta": -0.02257651744536815
+    },
+    "unseen_b2_clean_article": {
+      "n": 1860,
+      "v1_mean": 0.4191356502782431,
+      "v2_mean": 0.40812395117231237,
+      "delta": -0.01101169910593075
+    },
+    "frozen_pair_reviews": {
+      "n": 5,
+      "v1_mean": 0.4811144281113708,
+      "v2_mean": 0.2720980556910531,
+      "delta": -0.20901637242031768
+    }
+  },
+  "artifacts": {
+    "feedback_annotations": "data/manifests/feedback_annotations_s22_v0.1.2.jsonl",
+    "model_local": "data/interim/s16_v2_model.joblib (not committed)",
+    "metrics_local": "data/interim/s16_v2_metrics.json (not committed)",
+    "report": "docs/09-项目管理/训练实验_反馈迭代reranker_2026-12-20.md"
+  }
+}

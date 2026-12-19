@@ -15,7 +15,8 @@
 | `train_reranker.py` | 单模型训练、GroupKFold CV、B2/reranker/LLM 对比 |
 | `experiment_variants.py` | binary / regression / LambdaRank / B2 融合的消融实验 |
 | `final_reranker.py` | 最终 hybrid（binary 0.65 + regression 0.15 + B2 0.20），10-seed 集成 |
-| `backfill_reranker_scores.py` | 回填已有 `match_score` 行的 reranker 三列（不改 `total_score`） |
+| `retrain_with_feedback.py` | S-22 反馈驱动增量重训（显式反馈 + 隐式正向意向融合弱标签，严守冻结评测隔离，支持 DB 与 JSONL 快照双模式） |
+| `backfill_reranker_scores.py` | 回填已有 `match_score` 行的 reranker 三列（不改 `total_score`，自动写入 bundle 版本标识） |
 
 ## 复现命令
 
@@ -72,3 +73,28 @@ API 读取：`ranking=default` 按 `total_score`；`ranking=reranker` 按 `reran
 - 20 条 query 的 18 条可映射候选（360 对）作为辅助 ranking 评估；`q19`/`q20` 没有单一 demand 锚点，不参与 demand-anchored nDCG。
 - 最终权重在 360 候选对 AUC 与 query nDCG 上选择；50 对在开发过程中用于诊断，不是严格盲测，报告已注明。
 - 不修改 `data/processed/` 与 `data/eval/` 的冻结文件。
+
+## S-22 反馈驱动增量重训
+
+```bash
+# 1) 离线快照模式（直接复现 s16-v2 与 v1/B2 对比）
+python scripts/training/retrain_with_feedback.py \
+  --feedback-file data/manifests/feedback_annotations_s22_v0.1.2.jsonl
+
+# 2) 将同一反馈快照幂等写入可写开发库（受 READONLY_PROTECTED_DBS 保护）
+python scripts/training/retrain_with_feedback.py \
+  --feedback-file data/manifests/feedback_annotations_s22_v0.1.2.jsonl \
+  --dsn "$DATABASE_URL" --seed-db
+
+# 3) 直接从 PostgreSQL 的 match_feedback + intent 表读取重训
+python scripts/training/retrain_with_feedback.py --dsn "$DATABASE_URL"
+
+# 4) 回填 s16-v2 分数（自动写入 reranker_version=s16-hybrid-v2）
+python scripts/training/backfill_reranker_scores.py \
+  --model-path data/interim/s16_v2_model.joblib --overwrite
+```
+
+输出：
+- `data/interim/s16_v2_model.joblib`、`data/interim/s16_v2_metrics.json`（本地，不入库）
+- `data/manifests/training_s22_v0.1.2.json`（可入库清单，记录样本审计与对比指标）
+- `GET /api/v1/admin/reranker/status` 自动读取 `s16_v2_metrics.json` 返回脱敏 `feedback_retraining` 摘要。
