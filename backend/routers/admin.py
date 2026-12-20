@@ -34,6 +34,7 @@
 
 import json
 import math
+import os
 from pathlib import Path
 from datetime import datetime
 from typing import Literal
@@ -272,14 +273,22 @@ def _finite_metric(value):
     return float(value) if math.isfinite(value) else None
 
 
+def _data_dir() -> Path:
+    raw = os.getenv("AIM_DATA_DIR", "").strip()
+    if raw:
+        return Path(raw)
+    return Path(__file__).resolve().parents[2] / "data"
+
+
+def _int_metric(value):
+    if type(value) is int:
+        return value
+    return None
+
+
 def load_reranker_evaluation() -> dict | None:
     """Read a safe subset of the optional S-16 metrics artifact."""
-    metrics_path = (
-        Path(__file__).resolve().parents[2]
-        / "data"
-        / "interim"
-        / "s16_final_metrics.json"
-    )
+    metrics_path = _data_dir() / "interim" / "s16_final_metrics.json"
 
     try:
         with metrics_path.open("r", encoding="utf-8") as file:
@@ -310,6 +319,64 @@ def load_reranker_evaluation() -> dict | None:
     }
 
 
+def load_feedback_retraining() -> dict | None:
+    """Read a safe subset of the optional S-22 feedback retraining artifact."""
+    metrics_path = _data_dir() / "interim" / "s16_v2_metrics.json"
+
+    try:
+        with metrics_path.open("r", encoding="utf-8") as file:
+            metrics = json.load(file)
+    except (OSError, ValueError):
+        return None
+
+    if not isinstance(metrics, dict):
+        return None
+
+    audit = metrics.get("audit") if isinstance(metrics.get("audit"), dict) else {}
+    v1 = metrics.get("v1") if isinstance(metrics.get("v1"), dict) else {}
+    v2 = metrics.get("v2") if isinstance(metrics.get("v2"), dict) else {}
+    comp = (
+        metrics.get("comparison")
+        if isinstance(metrics.get("comparison"), dict)
+        else {}
+    )
+
+    def nested(obj: dict, section: str, key: str):
+        sub = obj.get(section)
+        if not isinstance(sub, dict):
+            return None
+        return _finite_metric(sub.get(key))
+
+    baseline_version = metrics.get("baseline_version")
+    candidate_version = metrics.get("candidate_version")
+
+    return {
+        "baseline_version": (
+            baseline_version if isinstance(baseline_version, str) else None
+        ),
+        "candidate_version": (
+            candidate_version if isinstance(candidate_version, str) else None
+        ),
+        "base_weak_rows": _int_metric(audit.get("base_weak_rows")),
+        "feedback_rows_used": _int_metric(audit.get("feedback_rows_used")),
+        # Deduplicated independent positive intent pairs used as implicit positive
+        # training samples (excludes intents overlapping explicit feedback or non-positive statuses).
+        "intent_rows_used": _int_metric(audit.get("intent_pairs_used")),
+        "excluded_eval_overlaps": _int_metric(audit.get("excluded_eval_overlaps")),
+        "v1_pair_auc": nested(v1, "pairs", "auc"),
+        "v2_pair_auc": nested(v2, "pairs", "auc"),
+        "pair_auc_delta": _finite_metric(comp.get("pair_auc_delta")),
+        "v1_query_pair_auc": nested(v1, "query_pairs", "auc"),
+        "v2_query_pair_auc": nested(v2, "query_pairs", "auc"),
+        "query_pair_auc_delta": _finite_metric(comp.get("query_pair_auc_delta")),
+        "v1_query_ndcg_at_10": nested(v1, "queries", "mean_ndcg_at_10"),
+        "v2_query_ndcg_at_10": nested(v2, "queries", "mean_ndcg_at_10"),
+        "query_ndcg_at_10_delta": _finite_metric(
+            comp.get("query_ndcg_at_10_delta")
+        ),
+    }
+
+
 # ============================================================
 # S-19 管理员 Reranker 状态响应模型
 # ============================================================
@@ -323,6 +390,24 @@ class RerankerEvaluationSummary(BaseModel):
     b2_query_pair_auc: float | None = None
 
 
+class RerankerFeedbackRetrainingSummary(BaseModel):
+    baseline_version: str | None = None
+    candidate_version: str | None = None
+    base_weak_rows: int | None = None
+    feedback_rows_used: int | None = None
+    intent_rows_used: int | None = None
+    excluded_eval_overlaps: int | None = None
+    v1_pair_auc: float | None = None
+    v2_pair_auc: float | None = None
+    pair_auc_delta: float | None = None
+    v1_query_pair_auc: float | None = None
+    v2_query_pair_auc: float | None = None
+    query_pair_auc_delta: float | None = None
+    v1_query_ndcg_at_10: float | None = None
+    v2_query_ndcg_at_10: float | None = None
+    query_ndcg_at_10_delta: float | None = None
+
+
 class AdminRerankerStatusData(BaseModel):
     enabled: bool
     model: str
@@ -330,7 +415,7 @@ class AdminRerankerStatusData(BaseModel):
     supported_dataset_version: str
     model_available: bool
     offline_evaluation: RerankerEvaluationSummary | None = None
-    feedback_retraining: dict | None = None
+    feedback_retraining: RerankerFeedbackRetrainingSummary | None = None
 
 
 class AdminRerankerStatusResponse(BaseModel):
@@ -1078,6 +1163,8 @@ def get_admin_reranker_status():
             "offline_evaluation": (
                 load_reranker_evaluation()
             ),
-            "feedback_retraining": None,
+            "feedback_retraining": (
+                load_feedback_retraining()
+            ),
         },
     }

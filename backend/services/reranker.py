@@ -49,13 +49,22 @@ def _data_dir() -> Path:
     return DATA_DIR
 
 
+def _resolve_version(model_path: Path) -> str:
+    raw = os.getenv("RERANKER_VERSION", "").strip()
+    if raw:
+        return raw
+    if "v2" in model_path.stem.lower():
+        return "s16-hybrid-v2"
+    return RERANKER_VERSION
+
+
 def reranker_info() -> dict[str, Any]:
     """Small diagnostic payload for logs/tests; no model is loaded."""
     model_path = _model_path()
     return {
         "enabled": reranker_enabled(),
         "model": RERANKER_MODEL_NAME,
-        "version": RERANKER_VERSION,
+        "version": _resolve_version(model_path),
         "supported_dataset_version": SUPPORTED_DATASET_VERSION,
         "model_path": str(model_path),
         "model_exists": model_path.exists(),
@@ -80,6 +89,7 @@ class HybridRerankerRuntime:
         self.regression_models = list(bundle["regression_models"])
         self.features = list(bundle["features"])
         self.weights = tuple(float(value) for value in bundle["weights"])
+        self.version = str(bundle.get("version") or _resolve_version(model_path))
         if len(self.weights) != 3:
             raise ValueError("reranker weights must have three components")
         if not self.binary_models or not self.regression_models:
@@ -144,7 +154,7 @@ class HybridRerankerRuntime:
             updated = dict(match)
             updated["reranker_score"] = round(scores[index] * 100.0, 2)
             updated["reranker_model"] = RERANKER_MODEL_NAME
-            updated["reranker_version"] = RERANKER_VERSION
+            updated["reranker_version"] = self.version
             updated_matches.append(updated)
         logger.info(
             "S-16 reranker scored %d/%d matches",
