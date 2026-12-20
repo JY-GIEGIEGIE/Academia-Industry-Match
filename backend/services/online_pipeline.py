@@ -67,6 +67,13 @@ def _upsert_tag(conn, tag: dict) -> None:
 
 
 def _upsert_extraction(conn, ext: dict) -> None:
+    """写入 LLM 抽取结果；用户手工维护过的 TRL / 关键指标不被覆盖（S-21 DEF-03）。
+
+    人工值来自 `publishing._save_achievement_extraction`（创建/编辑时落库，`model='human'`）。
+    已有行是人工行时保留 `trl` / `trl_confidence` / `trl_evidence` / `key_metrics` 与
+    `model` / `prompt_version` 来源标记（标记保留后，后续每次刷新都不会再覆盖），
+    其余字段（材料体系、工艺、原始输出等）仍由 LLM 更新。口径与 §2.2.2 的人工标签一致。
+    """
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -77,15 +84,27 @@ def _upsert_extraction(conn, ext: dict) -> None:
             VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (achievement_id) DO UPDATE SET
                 material_system = EXCLUDED.material_system,
-                key_metrics = EXCLUDED.key_metrics,
+                key_metrics = CASE WHEN achievement_extraction.model = 'human'
+                    THEN achievement_extraction.key_metrics
+                    ELSE EXCLUDED.key_metrics END,
                 process = EXCLUDED.process,
-                trl = EXCLUDED.trl,
-                trl_confidence = EXCLUDED.trl_confidence,
-                trl_evidence = EXCLUDED.trl_evidence,
+                trl = CASE WHEN achievement_extraction.model = 'human'
+                    THEN achievement_extraction.trl
+                    ELSE EXCLUDED.trl END,
+                trl_confidence = CASE WHEN achievement_extraction.model = 'human'
+                    THEN achievement_extraction.trl_confidence
+                    ELSE EXCLUDED.trl_confidence END,
+                trl_evidence = CASE WHEN achievement_extraction.model = 'human'
+                    THEN achievement_extraction.trl_evidence
+                    ELSE EXCLUDED.trl_evidence END,
                 ip_status = EXCLUDED.ip_status,
                 extraction_run_id = EXCLUDED.extraction_run_id,
-                model = EXCLUDED.model,
-                prompt_version = EXCLUDED.prompt_version,
+                model = CASE WHEN achievement_extraction.model = 'human'
+                    THEN achievement_extraction.model
+                    ELSE EXCLUDED.model END,
+                prompt_version = CASE WHEN achievement_extraction.model = 'human'
+                    THEN achievement_extraction.prompt_version
+                    ELSE EXCLUDED.prompt_version END,
                 raw_output = EXCLUDED.raw_output,
                 review_status = EXCLUDED.review_status,
                 created_at = EXCLUDED.created_at

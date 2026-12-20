@@ -211,3 +211,31 @@ def test_needs_refresh_compares_updated_at_with_embedding_time():
 
     cur.fetchone.return_value = (later, None)
     assert online_pipeline.needs_refresh(conn, "demand", "dem_1") is False
+
+
+# 9. _upsert_extraction：人工维护过的 TRL / 关键指标不被 LLM 抽取覆盖（S-21 DEF-03）
+def test_upsert_extraction_preserves_human_trl_and_metrics():
+    conn = _conn()
+    cur = _cursor(conn)
+
+    online_pipeline._upsert_extraction(conn, _extraction())
+
+    sql = next(
+        call[0][0] for call in cur.execute.call_args_list
+        if "INSERT INTO achievement_extraction" in call[0][0]
+    )
+    flat = " ".join(sql.split())
+    for column in ("trl", "trl_confidence", "trl_evidence", "key_metrics"):
+        assert (
+            f"{column} = CASE WHEN achievement_extraction.model = 'human' "
+            f"THEN achievement_extraction.{column} ELSE EXCLUDED.{column} END"
+        ) in flat
+    # 人工标记与 prompt_version 一并保留：否则下一次刷新会因 model 变成 LLM 而重新覆盖
+    assert (
+        "model = CASE WHEN achievement_extraction.model = 'human' "
+        "THEN achievement_extraction.model ELSE EXCLUDED.model END"
+    ) in flat
+    assert (
+        "prompt_version = CASE WHEN achievement_extraction.model = 'human' "
+        "THEN achievement_extraction.prompt_version ELSE EXCLUDED.prompt_version END"
+    ) in flat
