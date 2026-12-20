@@ -113,10 +113,18 @@ export function editable(record?: Achievement | Demand) {
   }
 }
 export type EditorFields = ReturnType<typeof editable>
+export function missingDoiAbstract(draft: DoiDraft | PdfDraft) {
+  return draft.source === 'openalex' && !draft.abstract_original.trim()
+}
+
+export function abstractTooShort(text: string) {
+  return Array.from(text.trim()).length < 30
+}
+
 export function validateEditor(form: EditorFields, research: boolean) {
   if (!form.title.trim() || !form.description.trim() || !form.field)
     return '请填写标题、技术领域和正文。'
-  if (research && Array.from(form.description.trim()).length < 30) return '摘要至少需要 30 个字。'
+  if (research && abstractTooShort(form.description)) return '摘要至少需要 30 个字。'
   if (!research && (!form.solution.trim() || !form.trl))
     return '请填写期望方案，选择要求的技术成熟度。'
   if (form.metrics.some((m) => !m.name?.trim() || !String(m.value ?? '').trim()))
