@@ -93,6 +93,10 @@ services:
       CELERY_RESULT_BACKEND: redis://redis:6379/1
       P1_TOP_K: ${P1_TOP_K:-10}
       AIM_DATA_DIR: /app/data
+      # S-21 DEF-01：worker 的 ./data 是只读挂载，而 llm_client 默认把向量缓存与
+      # API usage 日志写进 data/interim（写缓存抛 EROFS）。改指到容器内可写路径。
+      EMBEDDING_CACHE_PATH: /tmp/embedding_cache.jsonl
+      API_USAGE_LOG: /tmp/api_usage.jsonl
       RERANKER_ENABLED: ${RERANKER_ENABLED:-false}
       RERANKER_MODEL_PATH: ${RERANKER_MODEL_PATH:-/app/data/interim/s16_final_model.joblib}
       DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY:-}
