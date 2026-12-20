@@ -359,6 +359,8 @@ def load_feedback_retraining() -> dict | None:
         ),
         "base_weak_rows": _int_metric(audit.get("base_weak_rows")),
         "feedback_rows_used": _int_metric(audit.get("feedback_rows_used")),
+        # Deduplicated independent positive intent pairs used as implicit positive
+        # training samples (excludes intents overlapping explicit feedback or non-positive statuses).
         "intent_rows_used": _int_metric(audit.get("intent_pairs_used")),
         "excluded_eval_overlaps": _int_metric(audit.get("excluded_eval_overlaps")),
         "v1_pair_auc": nested(v1, "pairs", "auc"),

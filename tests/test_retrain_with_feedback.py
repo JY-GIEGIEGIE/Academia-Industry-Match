@@ -98,7 +98,7 @@ def test_fuse_filters_frozen_unmapped_and_non_positive_intents():
             "rating": "useful",
             "reason_tags": [],
         },
-        # Multi-user vote: useful(2) + neutral(1) -> mean 1.5 -> round 2.
+        # Multi-user vote: irrelevant(0) + neutral(1) -> mean 0.5 -> half-up 1.
         {
             "feedback_id": "fb_2a",
             "demand_id": "dem_002",
@@ -280,3 +280,10 @@ def test_fit_weighted_models_smoke():
     assert len(reg_models) == 2
     probs = bin_models[0].predict_proba(X)[:, 1]
     assert probs.shape == (40,)
+
+
+def test_seed_feedback_rejects_readonly_protected_db():
+    """READONLY_PROTECTED_DBS blacklist guard fires before any DB connection."""
+    protected_dsn = "postgresql://aim:ci-only@127.0.0.1:5432/s08_v012_20261123"
+    with pytest.raises(RuntimeError, match="s08_v012_20261123"):
+        s22.seed_feedback_to_db(protected_dsn, [], [], {})

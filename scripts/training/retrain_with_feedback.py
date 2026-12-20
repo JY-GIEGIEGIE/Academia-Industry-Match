@@ -163,7 +163,7 @@ def load_feedback_from_db(dsn: str) -> tuple[list[dict[str, Any]], list[dict[str
             )
         cur.execute(
             """
-            SELECT intent_id, match_id, demand_id, achievement_id,
+            SELECT intent_id, demand_id, achievement_id,
                    initiator_user_id, status, note, updated_at
             FROM intent
             ORDER BY updated_at ASC, intent_id ASC
@@ -174,13 +174,13 @@ def load_feedback_from_db(dsn: str) -> tuple[list[dict[str, Any]], list[dict[str
                 {
                     "record_type": "intent",
                     "intent_id": row[0],
-                    "match_id": row[1],
-                    "demand_id": row[2],
-                    "achievement_id": row[3],
-                    "initiator_user_id": row[4],
-                    "status": row[5],
-                    "note": row[6],
-                    "updated_at": row[7].isoformat() if hasattr(row[7], "isoformat") else row[7],
+                    "match_id": f"match_{row[1]}_{row[2]}",
+                    "demand_id": row[1],
+                    "achievement_id": row[2],
+                    "initiator_user_id": row[3],
+                    "status": row[4],
+                    "note": row[5],
+                    "updated_at": row[6].isoformat() if hasattr(row[6], "isoformat") else row[6],
                 }
             )
     return feedbacks, intents
@@ -198,28 +198,31 @@ def seed_feedback_to_db(
     ``backend.db_guard.assert_writable_db``.
     """
     import psycopg
+
     from backend.db_guard import assert_writable_db
 
     assert_writable_db(dsn)
     counts = {"match_scores_inserted": 0, "feedback_upserted": 0, "intent_upserted": 0}
     with psycopg.connect(dsn, connect_timeout=10) as conn:
         with conn.cursor() as cur:
-            needed_matches: dict[str, tuple[str, str]] = {}
-            for fb in feedbacks:
-                did = str(fb["demand_id"])
-                aid = str(fb["achievement_id"])
-                mid = str(fb.get("match_id") or f"match_{did}_{aid}")
-                needed_matches[mid] = (did, aid)
+            needed_matches: dict[tuple[str, str], tuple[str, bool]] = {}
             for it in intents:
                 did = str(it["demand_id"])
                 aid = str(it["achievement_id"])
                 mid = str(it.get("match_id") or f"match_{did}_{aid}")
-                needed_matches[mid] = (did, aid)
+                needed_matches[(did, aid)] = (mid, False)
+            for fb in feedbacks:
+                did = str(fb["demand_id"])
+                aid = str(fb["achievement_id"])
+                mid = str(fb.get("match_id") or f"match_{did}_{aid}")
+                needed_matches[(did, aid)] = (mid, True)
 
-            for mid, (did, aid) in needed_matches.items():
+            resolved_match_ids: dict[tuple[str, str], str] = {}
+            for (did, aid), (mid, required_for_fk) in needed_matches.items():
                 b2_row = b2_lookup.get(pair_key(did, aid))
-                if not b2_row:
+                if not b2_row and not required_for_fk:
                     continue
+                row_data = b2_row or {}
                 cur.execute(
                     """
                     INSERT INTO match_score
@@ -229,32 +232,46 @@ def seed_feedback_to_db(
                          embedding_model_version, is_stale, created_at)
                     VALUES
                         (%s, %s, %s, %s, %s, %s, NULL, %s, NULL, NULL, %s, %s, %s, %s, %s, false, now())
-                    ON CONFLICT (match_id) DO NOTHING
+                    ON CONFLICT DO NOTHING
                     """,
                     (
                         mid,
                         aid,
                         did,
-                        float(b2_row.get("total_score", 0.0)),
-                        float(b2_row.get("tag_score", 0.0)),
-                        float(b2_row.get("semantic_score", 0.0)),
-                        str(b2_row.get("reason") or "B2 规则+向量初筛匹配"),
-                        str(b2_row.get("model") or "b2"),
-                        str(b2_row.get("prompt_version") or "b2-rule-v1"),
-                        str(b2_row.get("dataset_version") or "v0.1.2"),
-                        str(b2_row.get("taxonomy_version") or "v0.1"),
+                        float(row_data.get("total_score", 0.0)),
+                        float(row_data.get("tag_score", 0.0)),
+                        float(row_data.get("semantic_score", 0.0)),
+                        str(row_data.get("reason") or "B2 规则+向量初筛匹配"),
+                        str(row_data.get("model") or "b2"),
+                        str(row_data.get("prompt_version") or "b2-rule-v1"),
+                        str(row_data.get("dataset_version") or "v0.1.2"),
+                        str(row_data.get("taxonomy_version") or "v0.1"),
                         str(
-                            b2_row.get("embedding_model_version")
+                            row_data.get("embedding_model_version")
                             or "qwen3.7-text-embedding-flash-1024-v1"
                         ),
                     ),
                 )
                 counts["match_scores_inserted"] += cur.rowcount
+                cur.execute(
+                    """
+                    SELECT match_id
+                    FROM match_score
+                    WHERE achievement_id = %s AND demand_id = %s
+                    ORDER BY created_at DESC, match_id ASC
+                    LIMIT 1
+                    """,
+                    (aid, did),
+                )
+                existing = cur.fetchone()
+                resolved_match_ids[(did, aid)] = str(existing[0]) if existing else mid
 
             for fb in feedbacks:
                 did = str(fb["demand_id"])
                 aid = str(fb["achievement_id"])
-                mid = str(fb.get("match_id") or f"match_{did}_{aid}")
+                mid = resolved_match_ids.get(
+                    (did, aid), str(fb.get("match_id") or f"match_{did}_{aid}")
+                )
                 cur.execute(
                     """
                     INSERT INTO match_feedback
@@ -281,15 +298,14 @@ def seed_feedback_to_db(
             for it in intents:
                 did = str(it["demand_id"])
                 aid = str(it["achievement_id"])
-                mid = str(it.get("match_id") or f"match_{did}_{aid}")
                 status = str(it["status"])
                 cur.execute(
                     """
                     INSERT INTO intent
-                        (intent_id, achievement_id, demand_id, match_id, initiator_user_id,
+                        (intent_id, achievement_id, demand_id, initiator_user_id,
                          status, contact_revealed, note, closed_at, updated_at)
                     VALUES
-                        (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+                        (%s, %s, %s, %s, %s, %s, %s, %s, now())
                     ON CONFLICT (achievement_id, demand_id) DO UPDATE SET
                         status = EXCLUDED.status,
                         contact_revealed = EXCLUDED.contact_revealed,
@@ -301,7 +317,6 @@ def seed_feedback_to_db(
                         str(it["intent_id"]),
                         aid,
                         did,
-                        mid,
                         str(it["initiator_user_id"]),
                         status,
                         status == "confirmed",
@@ -605,14 +620,19 @@ def _error_mode_diagnostics(
     weights: tuple[float, float, float],
     excluded_pair_keys: set[str],
     feedback_keys: set[str],
+    weak_keys: set[str],
 ) -> dict[str, Any]:
-    """Compare v1 vs v2 scores on review/conflict/TRL-gap slices outside feedback."""
+    """Compare v1 vs v2 scores on non-eval/non-feedback and strictly unseen slices."""
     diag_tasks: dict[str, tuple[str, str]] = {}
     slice_keys: dict[str, list[str]] = {
-        "unseen_b2_reviews": [],
-        "unseen_b2_material_conflict": [],
-        "unseen_b2_trl_gap_ge2": [],
-        "unseen_b2_clean_article": [],
+        "truly_unseen_b2_reviews": [],
+        "truly_unseen_b2_material_conflict": [],
+        "truly_unseen_b2_trl_gap_ge2": [],
+        "truly_unseen_b2_clean_article": [],
+        "non_eval_b2_reviews": [],
+        "non_eval_b2_material_conflict": [],
+        "non_eval_b2_trl_gap_ge2": [],
+        "non_eval_b2_clean_article": [],
         "frozen_pair_reviews": [],
     }
     for pair in dataset.pairs:
@@ -626,18 +646,25 @@ def _error_mode_diagnostics(
     for key, row in dataset.b2.items():
         if key in excluded_pair_keys or key in feedback_keys:
             continue
+        is_unseen = key not in weak_keys
         did = str(row["demand_id"])
         aid = str(row["achievement_id"])
         feats = dataset.features(did, aid)
         matched = False
         if dataset.achievements[aid].get("type") == "review":
-            slice_keys["unseen_b2_reviews"].append(key)
+            slice_keys["non_eval_b2_reviews"].append(key)
+            if is_unseen:
+                slice_keys["truly_unseen_b2_reviews"].append(key)
             matched = True
         if feats["material_conflict"] > 0:
-            slice_keys["unseen_b2_material_conflict"].append(key)
+            slice_keys["non_eval_b2_material_conflict"].append(key)
+            if is_unseen:
+                slice_keys["truly_unseen_b2_material_conflict"].append(key)
             matched = True
         if not math.isnan(feats["trl_gap"]) and feats["trl_gap"] >= 2:
-            slice_keys["unseen_b2_trl_gap_ge2"].append(key)
+            slice_keys["non_eval_b2_trl_gap_ge2"].append(key)
+            if is_unseen:
+                slice_keys["truly_unseen_b2_trl_gap_ge2"].append(key)
             matched = True
         if (
             dataset.achievements[aid].get("type") == "article"
@@ -645,7 +672,9 @@ def _error_mode_diagnostics(
             and not math.isnan(feats["trl_gap"])
             and feats["trl_gap"] <= 1
         ):
-            slice_keys["unseen_b2_clean_article"].append(key)
+            slice_keys["non_eval_b2_clean_article"].append(key)
+            if is_unseen:
+                slice_keys["truly_unseen_b2_clean_article"].append(key)
             matched = True
         if matched:
             diag_tasks[key] = (did, aid)
@@ -726,13 +755,13 @@ def main() -> int:
         feedbacks, intents = load_feedback_from_db(args.dsn)
         feedback_source = "postgresql"
     else:
-        default_fb = data_dir / "interim" / "s22_feedback_snapshot.jsonl"
         manifest_fb = data_dir / "manifests" / "feedback_annotations_s22_v0.1.2.jsonl"
-        chosen = default_fb if default_fb.exists() else manifest_fb
+        default_fb = data_dir / "interim" / "s22_feedback_snapshot.jsonl"
+        chosen = manifest_fb if manifest_fb.exists() else default_fb
         if not chosen.exists():
             raise SystemExit(
                 f"No feedback source found. Pass --dsn or --feedback-file "
-                f"(checked {default_fb} and {manifest_fb})."
+                f"(checked {manifest_fb} and {default_fb})."
             )
         feedbacks, intents = load_feedback_from_file(chosen)
         feedback_source = chosen.name
@@ -853,6 +882,10 @@ def main() -> int:
         for r in fused_rows
         if r.get("source") in ("feedback", "intent")
     }
+    weak_keys = {
+        pair_key(str(r["demand_id"]), str(r["achievement_id"]))
+        for r in weak_rows
+    }
     diagnostics = _error_mode_diagnostics(
         dataset,
         (v1_binary, v1_reg, v1_features),
@@ -860,6 +893,7 @@ def main() -> int:
         weights,
         excluded_pair_keys,
         fb_keys,
+        weak_keys,
     )
 
     out_model = Path(args.output_model) if args.output_model else data_dir / "interim" / "s16_v2_model.joblib"
