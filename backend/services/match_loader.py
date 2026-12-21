@@ -121,7 +121,7 @@ def load_demands(conn) -> list[dict]:
             """
             SELECT demand_id, title, pain_point, expected_solution,
                    technical_metrics, cooperation_modes, required_trl,
-                   tech_fields, application_scenarios
+                   tech_fields, application_scenarios, is_simulated
             FROM demand
             WHERE status = 'active'
             """
@@ -166,13 +166,21 @@ def load_labels(conn) -> dict[str, dict]:
             )
         cur.execute(
             """
-            SELECT achievement_id, trl, ip_status, material_system, key_metrics
+            SELECT achievement_id, trl, trl_confidence, ip_status, material_system, key_metrics
             FROM achievement_extraction
             """
         )
-        for achievement_id, trl, ip_status, material_system, key_metrics in cur.fetchall():
+        for (
+            achievement_id,
+            trl,
+            trl_confidence,
+            ip_status,
+            material_system,
+            key_metrics,
+        ) in cur.fetchall():
             _rec(achievement_id)["extraction"] = {
                 "trl": trl,
+                "trl_confidence": trl_confidence,
                 "ip_status": ip_status,
                 "material_system": material_system,
                 "key_metrics": key_metrics or [],
@@ -198,16 +206,21 @@ def load_profiles(conn) -> dict[str, dict]:
 
 
 def load_achievements(conn) -> dict[str, dict]:
-    """成果原始标题/摘要：{achievement_id: {achievement_id, title_original, abstract_original}}。"""
+    """成果原始标题/摘要及重排元数据：{achievement_id: {...}}。"""
     achievements: dict[str, dict] = {}
     with conn.cursor() as cur:
-        cur.execute("SELECT achievement_id, title_original, abstract_original FROM achievement")
-        for achievement_id, title, abstract in cur.fetchall():
-            achievements[achievement_id] = {
-                "achievement_id": achievement_id,
-                "title_original": title,
-                "abstract_original": abstract,
-            }
+        cur.execute(
+            """
+            SELECT achievement_id, title_original, abstract_original,
+                   type, doi, publication_year, cited_by_count,
+                   topics, keywords, countries, institutions, is_simulated
+            FROM achievement
+            """
+        )
+        columns = [d[0] for d in cur.description]
+        for row in cur.fetchall():
+            item = dict(zip(columns, row))
+            achievements[item["achievement_id"]] = item
     return achievements
 
 
