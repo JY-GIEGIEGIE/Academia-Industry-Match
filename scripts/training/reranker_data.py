@@ -235,6 +235,198 @@ def _primary_tech(label: dict[str, Any]) -> tuple[str | None, float | None]:
     return None, None
 
 
+def build_pair_features(
+    *,
+    demand: dict[str, Any],
+    achievement: dict[str, Any],
+    label: dict[str, Any],
+    profile: dict[str, Any],
+    b2: dict[str, Any] | None,
+    b2_rank: int,
+    n_b2: int,
+    semantic_cosine: float,
+    semantic_rank: int,
+    n_semantic: int,
+    semantic_mean: float,
+    semantic_std: float,
+    tfidf_sim: float,
+    tfidf_rank: int,
+    n_tfidf: int,
+) -> dict[str, float]:
+    """Compute the 74-dim hybrid reranker features for any demand/achievement pair."""
+    demand_fields = {str(x) for x in _as_list(demand.get("tech_fields"))}
+    demand_scenarios = {
+        str(x) for x in _as_list(demand.get("application_scenarios"))
+    }
+    demand_coops = {str(x) for x in _as_list(demand.get("cooperation_modes"))}
+
+    tech_codes = set(_tag_codes(label, "tech_field"))
+    scenario_codes = set(_tag_codes(label, "application_scenario"))
+    coop_codes = set(_tag_codes(label, "cooperation_mode"))
+    primary, primary_conf = _primary_tech(label)
+
+    field_overlap = len(tech_codes & demand_fields)
+    scenario_overlap = len(scenario_codes & demand_scenarios)
+    coop_overlap = len(coop_codes & demand_coops)
+
+    extraction = label.get("extraction") or {}
+    trl = extraction.get("trl")
+    trl_value = float(trl) if trl is not None else math.nan
+    required_trl = float(demand.get("required_trl") or 0)
+    trl_gap = required_trl - trl_value if not math.isnan(trl_value) else math.nan
+    trl_meets = (
+        1.0 if not math.isnan(trl_value) and trl_value >= required_trl else 0.0
+    )
+
+    # B2 fields. Missing hard-filter pairs are represented as 0 / absent.
+    b2_total = float(b2.get("total_score", 0.0)) if b2 else 0.0
+    b2_tag = float(b2.get("tag_score", 0.0)) if b2 else 0.0
+    b2_semantic = float(b2.get("semantic_score", 0.0)) if b2 else 0.0
+    n_b2 = max(1, n_b2)
+    n_semantic = max(1, n_semantic)
+    n_tfidf = max(1, n_tfidf)
+
+    demand_text = _demand_text(demand)
+    profile_text = str(profile.get("text") or "")
+    achievement_text = _achievement_text(achievement, label, profile)
+    profile_sim = _jaccard(_char_ngrams(demand_text), _char_ngrams(profile_text))
+    demand_materials = _material_tokens(demand_text)
+    ach_materials = _material_tokens(achievement_text)
+    material_match = len(demand_materials & ach_materials)
+    material_conflict = _material_conflict(demand_materials, ach_materials)
+
+    # Metric comparison by normalized units.
+    demand_metrics = [
+        m for m in _as_list(demand.get("technical_metrics")) if isinstance(m, dict)
+    ]
+    ach_metrics = [
+        m for m in _as_list(extraction.get("key_metrics")) if isinstance(m, dict)
+    ]
+    demand_units = {_normalize_unit(m.get("unit")) for m in demand_metrics}
+    ach_units = {_normalize_unit(m.get("unit")) for m in ach_metrics}
+    demand_units.discard("")
+    ach_units.discard("")
+    metric_comparable = 0
+    metric_meets = 0
+    for d_metric in demand_metrics:
+        d_value = _parse_number(d_metric.get("value"))
+        d_unit = _normalize_unit(d_metric.get("unit"))
+        if d_value is None or not d_unit:
+            continue
+        operator = _metric_operator(d_metric.get("value"))
+        for a_metric in ach_metrics:
+            if _normalize_unit(a_metric.get("unit")) != d_unit:
+                continue
+            a_value = _parse_number(a_metric.get("value"))
+            if a_value is None:
+                continue
+            metric_comparable += 1
+            if operator in (">=", ">") and a_value >= d_value:
+                metric_meets += 1
+                break
+            if operator in ("<=", "<") and a_value <= d_value:
+                metric_meets += 1
+                break
+            if operator == "=" and abs(a_value - d_value) <= max(
+                1.0, abs(d_value) * 0.1
+            ):
+                metric_meets += 1
+                break
+
+    topic_count = len(_as_list(achievement.get("topics")))
+    keyword_count = len(_as_list(achievement.get("keywords")))
+    countries = _as_list(achievement.get("countries"))
+    institutions = _as_list(achievement.get("institutions"))
+    year = achievement.get("publication_year")
+    year_value = float(year) if year is not None else math.nan
+    cited = achievement.get("cited_by_count")
+    cited_value = float(cited) if cited is not None else 0.0
+
+    result: dict[str, float] = {
+        # B2 baseline signals
+        "b2_present": 1.0 if b2 else 0.0,
+        "b2_total": b2_total,
+        "b2_tag": b2_tag,
+        "b2_semantic": b2_semantic,
+        "b2_rank_pct": b2_rank / n_b2,
+        # Dense semantic rank over all achievements (not just B2 pool)
+        "semantic_cosine": semantic_cosine,
+        "semantic_rank_pct": semantic_rank / n_semantic,
+        "semantic_top10": 1.0 if semantic_rank < 10 else 0.0,
+        "semantic_z": (
+            (semantic_cosine - semantic_mean) / semantic_std
+            if semantic_std > 0
+            else 0.0
+        ),
+        "tfidf_cosine": tfidf_sim,
+        "tfidf_rank_pct": tfidf_rank / n_tfidf,
+        "tfidf_top10": 1.0 if tfidf_rank < 10 else 0.0,
+        # Material family / hard-negative signals
+        "material_match_count": float(material_match),
+        "material_demand_count": float(len(demand_materials)),
+        "material_ach_count": float(len(ach_materials)),
+        "material_conflict": material_conflict,
+        # Taxonomy overlap
+        "primary_field_match": 1.0 if primary in demand_fields else 0.0,
+        "secondary_field_match": (
+            1.0
+            if any(code in demand_fields for code in tech_codes if code != primary)
+            else 0.0
+        ),
+        "field_overlap_count": float(field_overlap),
+        "field_jaccard": _jaccard(tech_codes, demand_fields),
+        "scenario_overlap_count": float(scenario_overlap),
+        "scenario_jaccard": _jaccard(scenario_codes, demand_scenarios),
+        "scenario_missing": 0.0 if scenario_codes else 1.0,
+        "coop_overlap_count": float(coop_overlap),
+        "coop_jaccard": _jaccard(coop_codes, demand_coops),
+        # TRL
+        "ach_trl": trl_value,
+        "required_trl": required_trl,
+        "trl_gap": trl_gap,
+        "trl_meets": trl_meets,
+        "trl_missing": 1.0 if math.isnan(trl_value) else 0.0,
+        "trl_confidence": float(extraction.get("trl_confidence") or 0.0),
+        # Text / semantics
+        "profile_char_jaccard": profile_sim,
+        "abstract_len": float(len(str(achievement.get("abstract_original") or ""))),
+        "profile_len": float(len(profile_text)),
+        "demand_text_len": float(len(demand_text)),
+        # Metrics
+        "demand_metric_count": float(len(demand_metrics)),
+        "ach_metric_count": float(len(ach_metrics)),
+        "metric_unit_overlap": float(len(demand_units & ach_units)),
+        "metric_comparable": float(metric_comparable),
+        "metric_meets": float(metric_meets),
+        "metric_meets_ratio": (
+            metric_meets / metric_comparable if metric_comparable else 0.0
+        ),
+        # Metadata
+        "publication_year": year_value,
+        "age": 2026.0 - year_value if not math.isnan(year_value) else math.nan,
+        "cited_log": math.log1p(max(0.0, cited_value)),
+        "topic_count": float(topic_count),
+        "keyword_count": float(keyword_count),
+        "country_count": float(len(countries)),
+        "institution_count": float(len(institutions)),
+        "is_simulated_ach": 1.0 if achievement.get("is_simulated") else 0.0,
+        "is_simulated_demand": 1.0 if demand.get("is_simulated") else 0.0,
+        "type_article": 1.0 if achievement.get("type") == "article" else 0.0,
+        "type_review": 1.0 if achievement.get("type") == "review" else 0.0,
+        "type_preprint": 1.0 if achievement.get("type") == "preprint" else 0.0,
+        "type_patent": 1.0 if achievement.get("type") == "patent" else 0.0,
+        "has_doi": 1.0 if achievement.get("doi") else 0.0,
+        # Tag density / confidence
+        "tag_count": float(len(label.get("tags") or [])),
+        "tech_tag_count": float(len(tech_codes)),
+        "primary_conf": float(primary_conf or 0.0),
+    }
+    for field in TECH_FIELDS:
+        result[f"demand_field_{field}"] = 1.0 if field in demand_fields else 0.0
+        result[f"ach_primary_{field}"] = 1.0 if primary == field else 0.0
+    return result
+
+
 @dataclass
 class Dataset:
     demands: dict[str, dict[str, Any]]
@@ -257,198 +449,74 @@ class Dataset:
     queries: list[dict[str, Any]]
     pair_test_keys: set[str]
     query_pair_keys: set[str]
+    tfidf_vectorizer: Any = None
+    ach_tfidf: Any = None
+    ach_tfidf_ids: tuple[str, ...] = ()
+    demand_tfidf: Any = None
+    demand_tfidf_ids: tuple[str, ...] = ()
 
     def b2_row(self, demand_id: str, achievement_id: str) -> dict[str, Any] | None:
         return self.b2.get(pair_key(demand_id, achievement_id))
 
     def features(self, demand_id: str, achievement_id: str) -> dict[str, float]:
-        demand = self.demands[demand_id]
-        achievement = self.achievements[achievement_id]
-        label = self.labels[achievement_id]
-        profile = self.profiles.get(achievement_id) or {}
-        b2 = self.b2_row(demand_id, achievement_id)
-
-        demand_fields = {str(x) for x in _as_list(demand.get("tech_fields"))}
-        demand_scenarios = {
-            str(x) for x in _as_list(demand.get("application_scenarios"))
-        }
-        demand_coops = {str(x) for x in _as_list(demand.get("cooperation_modes"))}
-
-        tech_codes = set(_tag_codes(label, "tech_field"))
-        scenario_codes = set(_tag_codes(label, "application_scenario"))
-        coop_codes = set(_tag_codes(label, "cooperation_mode"))
-        primary, primary_conf = _primary_tech(label)
-
-        field_overlap = len(tech_codes & demand_fields)
-        scenario_overlap = len(scenario_codes & demand_scenarios)
-        coop_overlap = len(coop_codes & demand_coops)
-
-        extraction = label.get("extraction") or {}
-        trl = extraction.get("trl")
-        trl_value = float(trl) if trl is not None else math.nan
-        required_trl = float(demand.get("required_trl") or 0)
-        trl_gap = required_trl - trl_value if not math.isnan(trl_value) else math.nan
-        trl_meets = (
-            1.0 if not math.isnan(trl_value) and trl_value >= required_trl else 0.0
+        key = pair_key(demand_id, achievement_id)
+        return build_pair_features(
+            demand=self.demands[demand_id],
+            achievement=self.achievements[achievement_id],
+            label=self.labels[achievement_id],
+            profile=self.profiles.get(achievement_id) or {},
+            b2=self.b2_row(demand_id, achievement_id),
+            b2_rank=self.b2_rank.get(key, 999),
+            n_b2=max(1, len(self.b2_by_demand.get(demand_id, []))),
+            semantic_cosine=_cosine(
+                self.demand_vectors.get(demand_id),
+                self.ach_vectors.get(achievement_id),
+            ),
+            semantic_rank=self.semantic_rank.get(key, 999),
+            n_semantic=max(1, self.semantic_n.get(demand_id, 1)),
+            semantic_mean=self.semantic_mean.get(demand_id, 0.0),
+            semantic_std=self.semantic_std.get(demand_id, 0.0),
+            tfidf_sim=self.tfidf_sim.get(key, 0.0),
+            tfidf_rank=self.tfidf_rank.get(key, 999),
+            n_tfidf=max(1, self.tfidf_n.get(demand_id, 1)),
         )
 
-        # B2 fields. Missing hard-filter pairs are represented as 0 / absent.
-        b2_total = float(b2.get("total_score", 0.0)) if b2 else 0.0
-        b2_tag = float(b2.get("tag_score", 0.0)) if b2 else 0.0
-        b2_semantic = float(b2.get("semantic_score", 0.0)) if b2 else 0.0
-        b2_rank = self.b2_rank.get(pair_key(demand_id, achievement_id), 999)
-        n_b2 = max(1, len(self.b2_by_demand.get(demand_id, [])))
-        semantic_rank = self.semantic_rank.get(pair_key(demand_id, achievement_id), 999)
-        n_semantic = max(1, self.semantic_n.get(demand_id, 1))
-        tfidf_sim = self.tfidf_sim.get(pair_key(demand_id, achievement_id), 0.0)
-        tfidf_rank = self.tfidf_rank.get(pair_key(demand_id, achievement_id), 999)
-        n_tfidf = max(1, self.tfidf_n.get(demand_id, 1))
-        semantic_cosine = _cosine(
-            self.demand_vectors.get(demand_id),
-            self.ach_vectors.get(achievement_id),
+    def dynamic_features(
+        self,
+        *,
+        demand: dict[str, Any],
+        achievement: dict[str, Any],
+        label: dict[str, Any],
+        profile: dict[str, Any],
+        b2: dict[str, Any] | None,
+        b2_rank: int,
+        n_b2: int,
+        semantic_cosine: float,
+        semantic_rank: int,
+        n_semantic: int,
+        semantic_mean: float,
+        semantic_std: float,
+        tfidf_sim: float,
+        tfidf_rank: int,
+        n_tfidf: int,
+    ) -> dict[str, float]:
+        return build_pair_features(
+            demand=demand,
+            achievement=achievement,
+            label=label,
+            profile=profile,
+            b2=b2,
+            b2_rank=b2_rank,
+            n_b2=n_b2,
+            semantic_cosine=semantic_cosine,
+            semantic_rank=semantic_rank,
+            n_semantic=n_semantic,
+            semantic_mean=semantic_mean,
+            semantic_std=semantic_std,
+            tfidf_sim=tfidf_sim,
+            tfidf_rank=tfidf_rank,
+            n_tfidf=n_tfidf,
         )
-        semantic_mean = self.semantic_mean.get(demand_id, 0.0)
-        semantic_std = self.semantic_std.get(demand_id, 0.0)
-
-        demand_text = _demand_text(demand)
-        profile_text = str(profile.get("text") or "")
-        achievement_text = _achievement_text(achievement, label, profile)
-        profile_sim = _jaccard(_char_ngrams(demand_text), _char_ngrams(profile_text))
-        demand_materials = _material_tokens(demand_text)
-        ach_materials = _material_tokens(achievement_text)
-        material_match = len(demand_materials & ach_materials)
-        material_conflict = _material_conflict(demand_materials, ach_materials)
-
-        # Metric comparison by normalized units.
-        demand_metrics = [
-            m for m in _as_list(demand.get("technical_metrics")) if isinstance(m, dict)
-        ]
-        ach_metrics = [
-            m for m in _as_list(extraction.get("key_metrics")) if isinstance(m, dict)
-        ]
-        demand_units = {_normalize_unit(m.get("unit")) for m in demand_metrics}
-        ach_units = {_normalize_unit(m.get("unit")) for m in ach_metrics}
-        demand_units.discard("")
-        ach_units.discard("")
-        metric_comparable = 0
-        metric_meets = 0
-        for d_metric in demand_metrics:
-            d_value = _parse_number(d_metric.get("value"))
-            d_unit = _normalize_unit(d_metric.get("unit"))
-            if d_value is None or not d_unit:
-                continue
-            operator = _metric_operator(d_metric.get("value"))
-            for a_metric in ach_metrics:
-                if _normalize_unit(a_metric.get("unit")) != d_unit:
-                    continue
-                a_value = _parse_number(a_metric.get("value"))
-                if a_value is None:
-                    continue
-                metric_comparable += 1
-                if operator in (">=", ">") and a_value >= d_value:
-                    metric_meets += 1
-                    break
-                if operator in ("<=", "<") and a_value <= d_value:
-                    metric_meets += 1
-                    break
-                if operator == "=" and abs(a_value - d_value) <= max(
-                    1.0, abs(d_value) * 0.1
-                ):
-                    metric_meets += 1
-                    break
-
-        topic_count = len(_as_list(achievement.get("topics")))
-        keyword_count = len(_as_list(achievement.get("keywords")))
-        countries = _as_list(achievement.get("countries"))
-        institutions = _as_list(achievement.get("institutions"))
-        year = achievement.get("publication_year")
-        year_value = float(year) if year is not None else math.nan
-        cited = achievement.get("cited_by_count")
-        cited_value = float(cited) if cited is not None else 0.0
-
-        result: dict[str, float] = {
-            # B2 baseline signals
-            "b2_present": 1.0 if b2 else 0.0,
-            "b2_total": b2_total,
-            "b2_tag": b2_tag,
-            "b2_semantic": b2_semantic,
-            "b2_rank_pct": b2_rank / n_b2,
-            # Dense semantic rank over all achievements (not just B2 pool)
-            "semantic_cosine": semantic_cosine,
-            "semantic_rank_pct": semantic_rank / n_semantic,
-            "semantic_top10": 1.0 if semantic_rank < 10 else 0.0,
-            "semantic_z": (
-                (semantic_cosine - semantic_mean) / semantic_std
-                if semantic_std > 0
-                else 0.0
-            ),
-            "tfidf_cosine": tfidf_sim,
-            "tfidf_rank_pct": tfidf_rank / n_tfidf,
-            "tfidf_top10": 1.0 if tfidf_rank < 10 else 0.0,
-            # Material family / hard-negative signals
-            "material_match_count": float(material_match),
-            "material_demand_count": float(len(demand_materials)),
-            "material_ach_count": float(len(ach_materials)),
-            "material_conflict": material_conflict,
-            # Taxonomy overlap
-            "primary_field_match": 1.0 if primary in demand_fields else 0.0,
-            "secondary_field_match": (
-                1.0
-                if any(code in demand_fields for code in tech_codes if code != primary)
-                else 0.0
-            ),
-            "field_overlap_count": float(field_overlap),
-            "field_jaccard": _jaccard(tech_codes, demand_fields),
-            "scenario_overlap_count": float(scenario_overlap),
-            "scenario_jaccard": _jaccard(scenario_codes, demand_scenarios),
-            "scenario_missing": 0.0 if scenario_codes else 1.0,
-            "coop_overlap_count": float(coop_overlap),
-            "coop_jaccard": _jaccard(coop_codes, demand_coops),
-            # TRL
-            "ach_trl": trl_value,
-            "required_trl": required_trl,
-            "trl_gap": trl_gap,
-            "trl_meets": trl_meets,
-            "trl_missing": 1.0 if math.isnan(trl_value) else 0.0,
-            "trl_confidence": float(extraction.get("trl_confidence") or 0.0),
-            # Text / semantics
-            "profile_char_jaccard": profile_sim,
-            "abstract_len": float(len(str(achievement.get("abstract_original") or ""))),
-            "profile_len": float(len(profile_text)),
-            "demand_text_len": float(len(demand_text)),
-            # Metrics
-            "demand_metric_count": float(len(demand_metrics)),
-            "ach_metric_count": float(len(ach_metrics)),
-            "metric_unit_overlap": float(len(demand_units & ach_units)),
-            "metric_comparable": float(metric_comparable),
-            "metric_meets": float(metric_meets),
-            "metric_meets_ratio": (
-                metric_meets / metric_comparable if metric_comparable else 0.0
-            ),
-            # Metadata
-            "publication_year": year_value,
-            "age": 2026.0 - year_value if not math.isnan(year_value) else math.nan,
-            "cited_log": math.log1p(max(0.0, cited_value)),
-            "topic_count": float(topic_count),
-            "keyword_count": float(keyword_count),
-            "country_count": float(len(countries)),
-            "institution_count": float(len(institutions)),
-            "is_simulated_ach": 1.0 if achievement.get("is_simulated") else 0.0,
-            "is_simulated_demand": 1.0 if demand.get("is_simulated") else 0.0,
-            "type_article": 1.0 if achievement.get("type") == "article" else 0.0,
-            "type_review": 1.0 if achievement.get("type") == "review" else 0.0,
-            "type_preprint": 1.0 if achievement.get("type") == "preprint" else 0.0,
-            "type_patent": 1.0 if achievement.get("type") == "patent" else 0.0,
-            "has_doi": 1.0 if achievement.get("doi") else 0.0,
-            # Tag density / confidence
-            "tag_count": float(len(label.get("tags") or [])),
-            "tech_tag_count": float(len(tech_codes)),
-            "primary_conf": float(primary_conf or 0.0),
-        }
-        for field in TECH_FIELDS:
-            result[f"demand_field_{field}"] = 1.0 if field in demand_fields else 0.0
-            result[f"ach_primary_{field}"] = 1.0 if primary == field else 0.0
-        return result
 
 
 def load_dataset(data_dir: Path | None = None) -> Dataset:
@@ -463,9 +531,12 @@ def load_dataset(data_dir: Path | None = None) -> Dataset:
     labels_list = read_jsonl(PROCESSED / f"achievements_labeled_{VERSION}.jsonl")
     profiles_list = read_jsonl(PROCESSED / f"capability_profiles_{VERSION}.jsonl")
     embeddings_list = read_jsonl(PROCESSED / f"embeddings_{VERSION}.jsonl")
-    b2_list = read_jsonl(PROCESSED / f"matches_b2_{VERSION}.jsonl")
-    pairs = read_jsonl(EVAL / f"pair_labels_{VERSION}.jsonl")
-    queries = read_jsonl(EVAL / f"retrieval_queries_{VERSION}.jsonl")
+    b2_path = PROCESSED / f"matches_b2_{VERSION}.jsonl"
+    b2_list = read_jsonl(b2_path) if b2_path.exists() else []
+    pairs_path = EVAL / f"pair_labels_{VERSION}.jsonl"
+    pairs = read_jsonl(pairs_path) if pairs_path.exists() else []
+    queries_path = EVAL / f"retrieval_queries_{VERSION}.jsonl"
+    queries = read_jsonl(queries_path) if queries_path.exists() else []
 
     demands = {str(d["demand_id"]): d for d in demands_list}
     achievements = {str(a["achievement_id"]): a for a in achievements_list}
@@ -590,6 +661,11 @@ def load_dataset(data_dir: Path | None = None) -> Dataset:
         queries=queries,
         pair_test_keys=pair_test_keys,
         query_pair_keys=query_pair_keys,
+        tfidf_vectorizer=vectorizer,
+        ach_tfidf=ach_matrix,
+        ach_tfidf_ids=tuple(achievement_ids),
+        demand_tfidf=demand_matrix,
+        demand_tfidf_ids=tuple(demand_ids),
     )
 
 

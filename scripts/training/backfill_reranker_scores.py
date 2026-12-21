@@ -26,6 +26,7 @@ for extra in (str(ROOT), str(ROOT / "scripts" / "data")):
         sys.path.insert(0, extra)
 
 from backend.db_guard import assert_writable_db
+from backend.services import match_loader
 from backend.services.reranker import (
     RERANKER_MODEL_NAME,
     RERANKER_VERSION,
@@ -100,7 +101,8 @@ def main() -> int:
             where.append("match_id = ANY(%s)")
             params.append(args.match_id)
         query = f"""
-            SELECT match_id, demand_id, achievement_id
+            SELECT match_id, demand_id, achievement_id,
+                   total_score, tag_score, semantic_score
             FROM match_score
             WHERE {" AND ".join(where)}
             ORDER BY match_id
@@ -114,7 +116,27 @@ def main() -> int:
             return 0
 
         pairs = [(str(row[1]), str(row[2])) for row in rows]
-        scores = runtime.score_pairs(pairs)
+        live_matches = [
+            {
+                "match_id": str(row[0]),
+                "demand_id": str(row[1]),
+                "achievement_id": str(row[2]),
+                "total_score": float(row[3] or 0.0),
+                "tag_score": float(row[4] or 0.0),
+                "semantic_score": float(row[5] or 0.0),
+            }
+            for row in rows
+        ]
+        # Only load dynamic DB inputs when at least one row isn't in static v0.1.2.
+        has_dynamic = any(
+            d not in runtime.dataset.demands or a not in runtime.dataset.achievements
+            for d, a in pairs
+        )
+        if has_dynamic or not runtime.dataset.b2:
+            inputs = match_loader.load_matching_inputs(conn)
+            scores = runtime.score_pairs(pairs, matches=live_matches, inputs=inputs)
+        else:
+            scores = runtime.score_pairs(pairs)
         updates = []
         skipped = 0
         version = str(getattr(runtime, "version", RERANKER_VERSION))
