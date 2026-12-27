@@ -1,0 +1,4 @@
+
+> academia-industry-match-frontend@0.1.0 lint
+> eslint .
+

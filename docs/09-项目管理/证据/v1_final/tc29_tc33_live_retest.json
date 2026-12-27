@@ -1,0 +1,177 @@
+{
+  "executed_at_utc": "2026-12-27T06:11:14.334663+00:00",
+  "base_url": "http://127.0.0.1:18080",
+  "target_db": "s3_final_20261227",
+  "baseline_commit": "62a7abe",
+  "checks": {
+    "TC-47": {
+      "pass": true,
+      "enabled": true,
+      "model_available": true,
+      "model": "s16-hybrid",
+      "version": "s16-hybrid-v2",
+      "v2_pair_auc": 0.945175,
+      "v2_query_pair_auc": 0.903094,
+      "v2_query_ndcg_at_10": 0.856975,
+      "no_internal_paths": true
+    },
+    "TC-29": {
+      "pass": true,
+      "achievement_id": "ach_user_fbed1a56703d",
+      "run": {
+        "run_id": "run_4cd3b5d8acf74ec1b6a68a600ad686fd",
+        "status": "partial",
+        "step": "done",
+        "progress": 100,
+        "started_at": "2026-12-27T14:05:02.924591+08:00",
+        "finished_at": "2026-12-27T14:07:32.503976+08:00"
+      },
+      "seen_steps": [
+        [
+          "extracting",
+          25,
+          "running"
+        ],
+        [
+          "embedding",
+          45,
+          "running"
+        ],
+        [
+          "reranking",
+          80,
+          "running"
+        ],
+        [
+          "matching_p1",
+          92,
+          "running"
+        ],
+        [
+          "done",
+          100,
+          "partial"
+        ]
+      ],
+      "auto_extracted_trl": 3,
+      "capability_profile_zh_len": 265,
+      "key_metrics_count": 4,
+      "key_metrics_names": [
+        "ionic conductivity",
+        "air stability retention",
+        "cycling stability time",
+        "electrochemical window"
+      ],
+      "default_match_count": 13,
+      "reranker_match_count": 13,
+      "all_reranker_version": "s16-hybrid-v2",
+      "p1_risk_and_evidence_count": "9/13",
+      "top5_samples": [
+        {
+          "match_id": "match_dem_005_ach_user_fbed1a56703d",
+          "default_score": 74.06,
+          "reranker_score": 89.03,
+          "ranking_score": 89.03,
+          "has_risk": true,
+          "has_evidence": true,
+          "llm_score": null
+        },
+        {
+          "match_id": "match_dem_022_ach_user_fbed1a56703d",
+          "default_score": 53.61,
+          "reranker_score": 78.35,
+          "ranking_score": 78.35,
+          "has_risk": true,
+          "has_evidence": true,
+          "llm_score": null
+        },
+        {
+          "match_id": "match_dem_060_ach_user_fbed1a56703d",
+          "default_score": 52.15,
+          "reranker_score": 74.3,
+          "ranking_score": 74.3,
+          "has_risk": true,
+          "has_evidence": true,
+          "llm_score": null
+        },
+        {
+          "match_id": "match_dem_018_ach_user_fbed1a56703d",
+          "default_score": 54.07,
+          "reranker_score": 62.62,
+          "ranking_score": 62.62,
+          "has_risk": true,
+          "has_evidence": true,
+          "llm_score": null
+        },
+        {
+          "match_id": "match_dem_006_ach_user_fbed1a56703d",
+          "default_score": 60.93,
+          "reranker_score": 56.56,
+          "ranking_score": 56.56,
+          "has_risk": true,
+          "has_evidence": true,
+          "llm_score": null
+        }
+      ]
+    },
+    "TC-33": {
+      "pass": true,
+      "match_id": "match_dem_user_54767a53602f_ach_user_fbed1a56703d",
+      "demand_id": "dem_user_54767a53602f",
+      "achievement_id": "ach_user_fbed1a56703d",
+      "demand_run": {
+        "run_id": "run_4b3ab1cbde274e46a78f0ca27faf2f08",
+        "status": "partial",
+        "step": "done",
+        "progress": 100,
+        "step_message": "匹配完成",
+        "started_at": "2026-12-27T14:11:15.598703+08:00",
+        "finished_at": "2026-12-27T14:11:47.995674+08:00"
+      },
+      "demand_seen_steps": [
+        [
+          "embedding",
+          45,
+          "running"
+        ],
+        [
+          "matching_p1",
+          92,
+          "running"
+        ],
+        [
+          "done",
+          100,
+          "partial"
+        ]
+      ],
+      "transient_404_count": 1,
+      "demand_default_total": 49,
+      "demand_reranker_total": 49,
+      "default_ranking_score": 74.62,
+      "reranker_ranking_score": 89.42,
+      "reranker_version": "s16-hybrid-v2",
+      "default_score_consistent_across_dem_ach_detail": true,
+      "reranker_score_consistent_across_dem_ach_detail": true,
+      "detail_has_risk": false,
+      "detail_has_evidence": false,
+      "detail_llm_score": null
+    },
+    "TC-48": {
+      "pass": true,
+      "feedback_id": "fb_4cd1665c7deb",
+      "feedback_rating": "useful",
+      "export_chars": 802,
+      "export_pii_free": true,
+      "intent_id": "intent_f656de877217413aa36dccb444e5a930",
+      "intent_final_status": "confirmed",
+      "contact_ent_is_simulated": false,
+      "contact_res_is_simulated": false,
+      "both_sides_contact_revealed": true
+    }
+  },
+  "notes": [
+    "Subsequent retry ach_user_e73ce6309955 (run_119f66e4f70f45e4bcfaf84102f5607a) hit external DashScope HTTP 400 Arrearage on qwen3.8-flash chat after ach_user_fbed1a56703d completed; qwen3.7-text-embedding-flash remained HTTP 200 OK (1024-dim)."
+  ],
+  "all_passed": true
+}
