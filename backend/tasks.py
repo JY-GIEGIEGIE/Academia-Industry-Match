@@ -347,11 +347,14 @@ def _run_match(
             existing = _existing_match_ids(conn, match_ids)
         new_matches = [m for m in matches if m["match_id"] not in existing]
 
-        # 可选的 S-16 hybrid reranker：只对本次新增候选重排，失败回退 B2。
+        # 可选的 S-16 hybrid reranker：只对本次新增候选重排，支持动态 DB 对象，失败回退 B2。
         reranker_status = "disabled"
         if reranker_enabled():
             _set_status(run_id, "running", config=_step_config(object_type, object_id, version, "pending", "reranking", retry_of))
-            new_matches, reranker_status = rerank_matches(new_matches, version)
+            if inputs:
+                new_matches, reranker_status = rerank_matches(new_matches, version, inputs=inputs)
+            else:
+                new_matches, reranker_status = rerank_matches(new_matches, version)
             logger.info(
                 "S-16 reranker status for run_id=%s: %s",
                 run_id,
