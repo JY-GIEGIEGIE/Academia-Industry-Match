@@ -1,0 +1,278 @@
+
+> academia-industry-match-frontend@0.1.0 test
+> node --import tsx --test src/mock/api.test.ts src/api/client.test.ts src/composables/usePipelineRun.test.ts src/utils/display.test.ts src/utils/recommendationsRoute.test.ts && vitest run src/api/product.test.ts
+
+TAP version 13
+# Subtest: HTTP is the default and authenticates requests with the current token
+ok 1 - HTTP is the default and authenticates requests with the current token
+  ---
+  duration_ms: 66.522719
+  type: 'test'
+  ...
+# Subtest: HTTP keeps business errors and transport status, including early pipeline 404s
+ok 2 - HTTP keeps business errors and transport status, including early pipeline 404s
+  ---
+  duration_ms: 12.03305
+  type: 'test'
+  ...
+# Subtest: HTTP encodes path and query values while preserving false and zero
+ok 3 - HTTP encodes path and query values while preserving false and zero
+  ---
+  duration_ms: 5.190471
+  type: 'test'
+  ...
+# Subtest: HTTP sends intent filters once and keeps server pagination
+ok 4 - HTTP sends intent filters once and keeps server pagination
+  ---
+  duration_ms: 1.373494
+  type: 'test'
+  ...
+# Subtest: HTTP retries the encoded pipeline run via POST and preserves conflicts
+ok 5 - HTTP retries the encoded pipeline run via POST and preserves conflicts
+  ---
+  duration_ms: 1.439186
+  type: 'test'
+  ...
+# Subtest: HTTP normalizes both intent contact formats and respects explicit disclosure flags
+ok 6 - HTTP normalizes both intent contact formats and respects explicit disclosure flags
+  ---
+  duration_ms: 2.579656
+  type: 'test'
+  ...
+# Subtest: auth restores a saved token, clears on HTTP 401, and logs in and out
+ok 7 - auth restores a saved token, clears on HTTP 401, and logs in and out
+  ---
+  duration_ms: 465.471088
+  type: 'test'
+  ...
+# Subtest: catalog caches successful loads and refreshes publication data on demand
+ok 8 - catalog caches successful loads and refreshes publication data on demand
+  ---
+  duration_ms: 74.680634
+  type: 'test'
+  ...
+# Subtest: Mock runs the publish and intent workflows for both demo accounts
+ok 9 - Mock runs the publish and intent workflows for both demo accounts
+  ---
+  duration_ms: 25.246328
+  type: 'test'
+  ...
+# Subtest: Mock restores publication, intent, and pipeline state from browser sessionStorage
+ok 10 - Mock restores publication, intent, and pipeline state from browser sessionStorage
+  ---
+  duration_ms: 2.78977
+  type: 'test'
+  ...
+# (node:74) ExperimentalWarning: The MockTimers API is an experimental feature and might change at any time
+# (Use `node --trace-warnings ...` to show where the warning was created)
+# Subtest: polls immediately, then every two seconds until success
+ok 11 - polls immediately, then every two seconds until success
+  ---
+  duration_ms: 13.531654
+  type: 'test'
+  ...
+# Subtest: treats early HTTP 404s as queued and recovers on a later poll
+ok 12 - treats early HTTP 404s as queued and recovers on a later poll
+  ---
+  duration_ms: 1.796151
+  type: 'test'
+  ...
+# Subtest: stops retrying HTTP 404s after the first ten seconds and offers a manual query
+ok 13 - stops retrying HTTP 404s after the first ten seconds and offers a manual query
+  ---
+  duration_ms: 3.828199
+  type: 'test'
+  ...
+# Subtest: stops automatic polling on partial
+ok 14 - stops automatic polling on partial
+  ---
+  duration_ms: 1.742779
+  type: 'test'
+  ...
+# Subtest: stops automatic polling on failed
+ok 15 - stops automatic polling on failed
+  ---
+  duration_ms: 1.290725
+  type: 'test'
+  ...
+# Subtest: pauses at 60 seconds and keeps each manual refresh to a single query
+ok 16 - pauses at 60 seconds and keeps each manual refresh to a single query
+  ---
+  duration_ms: 2.10014
+  type: 'test'
+  ...
+# Subtest: an injected timeout pauses even when the in-flight request has not resolved
+ok 17 - an injected timeout pauses even when the in-flight request has not resolved
+  ---
+  duration_ms: 0.886241
+  type: 'test'
+  ...
+# Subtest: stop clears the poll timer and the deadline timer
+ok 18 - stop clears the poll timer and the deadline timer
+  ---
+  duration_ms: 1.393692
+  type: 'test'
+  ...
+# Subtest: scope disposal ignores late responses and never schedules another poll
+ok 19 - scope disposal ignores late responses and never schedules another poll
+  ---
+  duration_ms: 3.101539
+  type: 'test'
+  ...
+# Subtest: retry of a task missing past the queue window starts a fresh polling cycle
+ok 20 - retry of a task missing past the queue window starts a fresh polling cycle
+  ---
+  duration_ms: 4.517717
+  type: 'test'
+  ...
+# Subtest: a retry conflict refreshes the original run immediately and shows a status message
+ok 21 - a retry conflict refreshes the original run immediately and shows a status message
+  ---
+  duration_ms: 2.2608
+  type: 'test'
+  ...
+# Subtest: a late retry response cannot restart tracking after the run changes
+ok 22 - a late retry response cannot restart tracking after the run changes
+  ---
+  duration_ms: 1.437967
+  type: 'test'
+  ...
+# Subtest: 20 unique pair fixtures preserve privacy, versions, provenance and excerpt limits
+ok 23 - 20 unique pair fixtures preserve privacy, versions, provenance and excerpt limits
+  ---
+  duration_ms: 28.843317
+  type: 'test'
+  ...
+# Subtest: taxonomy uses all 11 API dimensions, complete enum sets and string codes
+ok 24 - taxonomy uses all 11 API dimensions, complete enum sets and string codes
+  ---
+  duration_ms: 2.819898
+  type: 'test'
+  ...
+# Subtest: achievement and demand lists use the contract pagination shape
+ok 25 - achievement and demand lists use the contract pagination shape
+  ---
+  duration_ms: 4.62381
+  type: 'test'
+  ...
+# Subtest: recommendations for both roles resolve the same pair with summary fields
+ok 26 - recommendations for both roles resolve the same pair with summary fields
+  ---
+  duration_ms: 3.074531
+  type: 'test'
+  ...
+# Subtest: pagination and minimum-score filter report correct counts without duplicate rows
+ok 27 - pagination and minimum-score filter report correct counts without duplicate rows
+  ---
+  duration_ms: 2.210869
+  type: 'test'
+  ...
+# Subtest: stale and unfinished risks stay null instead of becoming low risk
+ok 28 - stale and unfinished risks stay null instead of becoming low risk
+  ---
+  duration_ms: 1.357074
+  type: 'test'
+  ...
+# Subtest: invalid parameters and missing objects return contract error codes
+ok 29 - invalid parameters and missing objects return contract error codes
+  ---
+  duration_ms: 1.543582
+  type: 'test'
+  ...
+# Subtest: responses are isolated copies, so frontend edits cannot alter source fixtures
+ok 30 - responses are isolated copies, so frontend edits cannot alter source fixtures
+  ---
+  duration_ms: 91.662728
+  type: 'test'
+  ...
+# Subtest: snippet source labels support S-10 references, repeated snippets, and legacy fields
+ok 31 - snippet source labels support S-10 references, repeated snippets, and legacy fields
+  ---
+  duration_ms: 3.160827
+  type: 'test'
+  ...
+# Subtest: metric values keep missing values and blank units distinct
+ok 32 - metric values keep missing values and blank units distinct
+  ---
+  duration_ms: 1.217525
+  type: 'test'
+  ...
+# Subtest: metric units are appended to numbers, comparisons, and ranges
+ok 33 - metric units are appended to numbers, comparisons, and ranges
+  ---
+  duration_ms: 1.464833
+  type: 'test'
+  ...
+# Subtest: metric text and values already carrying units retain their original wording
+ok 34 - metric text and values already carrying units retain their original wording
+  ---
+  duration_ms: 0.618907
+  type: 'test'
+  ...
+# Subtest: metric verification requires a recorded achievement value
+ok 35 - metric verification requires a recorded achievement value
+  ---
+  duration_ms: 0.529737
+  type: 'test'
+  ...
+# Subtest: intent permissions follow the pair publishers, initiator, status, and disclosure flag
+ok 36 - intent permissions follow the pair publishers, initiator, status, and disclosure flag
+  ---
+  duration_ms: 3.260472
+  type: 'test'
+  ...
+# Subtest: intent creation guidance points to the current role’s publication only when unpublished
+ok 37 - intent creation guidance points to the current role’s publication only when unpublished
+  ---
+  duration_ms: 0.885855
+  type: 'test'
+  ...
+# Subtest: intent initiator copy names the other party and only pending intents ask for confirmation
+ok 38 - intent initiator copy names the other party and only pending intents ask for confirmation
+  ---
+  duration_ms: 0.456292
+  type: 'test'
+  ...
+# Subtest: intent match links require a stored match ID
+ok 39 - intent match links require a stored match ID
+  ---
+  duration_ms: 1.439767
+  type: 'test'
+  ...
+# Subtest: recommendation links get a default view from the signed-in role
+ok 40 - recommendation links get a default view from the signed-in role
+  ---
+  duration_ms: 5.084264
+  type: 'test'
+  ...
+# Subtest: an incompatible view drops its object without losing the other filters
+ok 41 - an incompatible view drops its object without losing the other filters
+  ---
+  duration_ms: 1.62798
+  type: 'test'
+  ...
+# Subtest: returning to the same view restores the selected object, filters, and page
+ok 42 - returning to the same view restores the selected object, filters, and page
+  ---
+  duration_ms: 0.748839
+  type: 'test'
+  ...
+1..42
+# tests 42
+# suites 0
+# pass 42
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 1975.033461
+
+ RUN  v4.0.18 /app
+
+ ✓ src/api/product.test.ts (19 tests) 123ms
+
+ Test Files  1 passed (1)
+      Tests  19 passed (19)
+   Start at  06:03:29
+   Duration  1.50s (transform 851ms, setup 0ms, import 1.12s, tests 123ms, environment 1ms)
+

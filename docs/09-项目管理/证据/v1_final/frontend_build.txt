@@ -1,0 +1,34 @@
+
+> academia-industry-match-frontend@0.1.0 build
+> vue-tsc --noEmit && vite build
+
+vite v7.3.8 building client environment for production...
+transforming...
+✓ 1684 modules transformed.
+rendering chunks...
+computing gzip size...
+dist/index.html                                                        0.51 kB │ gzip:   0.35 kB
+dist/assets/LoginView-CklWcpgc.css                                     0.66 kB │ gzip:   0.32 kB
+dist/assets/Recommendations-GUxp-mFr.css                               0.70 kB │ gzip:   0.40 kB
+dist/assets/AdminView-CoKbPtWZ.css                                     0.71 kB │ gzip:   0.36 kB
+dist/assets/MatchDetail-BR9u5j-T.css                                   0.85 kB │ gzip:   0.37 kB
+dist/assets/IntentContactCard-7s_8nLnP.css                             1.07 kB │ gzip:   0.41 kB
+dist/assets/IntentsView-BmB-3cQF.css                                   1.79 kB │ gzip:   0.59 kB
+dist/assets/PublishView-CNkDw81w.css                                   3.34 kB │ gzip:   0.96 kB
+dist/assets/index-SOOORyQC.css                                       379.41 kB │ gzip:  52.15 kB
+dist/assets/Score.vue_vue_type_script_setup_true_lang-Cy9-U6L8.js      0.48 kB │ gzip:   0.33 kB
+dist/assets/display-Bkk1gh-H.js                                        1.98 kB │ gzip:   1.16 kB
+dist/assets/LoginView-DNtRuroI.js                                      3.62 kB │ gzip:   1.87 kB
+dist/assets/IntentContactCard-BkUdX-Hq.js                              4.17 kB │ gzip:   2.17 kB
+dist/assets/IntentsView-bRw-ecfY.js                                    7.17 kB │ gzip:   3.12 kB
+dist/assets/AdminView-OTu6Lhcr.js                                      9.31 kB │ gzip:   3.94 kB
+dist/assets/Recommendations-CcC1p_B9.js                               18.31 kB │ gzip:   6.72 kB
+dist/assets/MatchDetail-DJlmQp50.js                                   25.42 kB │ gzip:   8.97 kB
+dist/assets/PublishView-CogHG34p.js                                   36.91 kB │ gzip:  12.38 kB
+dist/assets/index-C3GZLcAI.js                                      1,067.24 kB │ gzip: 353.54 kB
+
+(!) Some chunks are larger than 500 kB after minification. Consider:
+- Using dynamic import() to code-split the application
+- Use build.rollupOptions.output.manualChunks to improve chunking: https://rollupjs.org/configuration-options/#output-manualchunks
+- Adjust chunk size limit for this warning via build.chunkSizeWarningLimit.
+✓ built in 13.94s

@@ -1,0 +1,6 @@
+NAME           IMAGE                            COMMAND                  SERVICE   CREATED              STATUS                        PORTS
+aim-api        academia-industry-match-api      "uvicorn backend.mai…"   api       About a minute ago   Up About a minute (healthy)   127.0.0.1:8000->8000/tcp
+aim-pgvector   pgvector/pgvector:pg16           "docker-entrypoint.s…"   db        5 minutes ago        Up 5 minutes (healthy)        127.0.0.1:5432->5432/tcp
+aim-redis      redis:7-alpine                   "docker-entrypoint.s…"   redis     4 weeks ago          Up 5 minutes (healthy)        127.0.0.1:6379->6379/tcp
+aim-web        academia-industry-match-web      "/docker-entrypoint.…"   web       10 seconds ago       Up 7 seconds (healthy)        127.0.0.1:18080->80/tcp
+aim-worker     academia-industry-match-worker   "celery -A backend.w…"   worker    About a minute ago   Up About a minute (healthy)   

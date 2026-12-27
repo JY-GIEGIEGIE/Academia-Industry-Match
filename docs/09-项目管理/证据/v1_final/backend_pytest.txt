@@ -1,0 +1,270 @@
+........................................................................ [  8%]
+........................................................................ [ 16%]
+........................................................................ [ 24%]
+........................................................................ [ 32%]
+.....................................................................sss [ 41%]
+sssss.....................................FFFFFFFF.................. [ 48%]
+........................................................................ [ 57%]
+........................................................................ [ 65%]
+........................................................................ [ 73%]
+........................................................................ [ 81%]
+........................................................................ [ 90%]
+........................................................................ [ 98%]
+...............                                                          [100%]
+================================== FAILURES ===================================
+________ DevTestEntryTests.test_db_subcommand_defaults_to_dev_database ________
+
+self = <tests.test_dev_scripts.DevTestEntryTests testMethod=test_db_subcommand_defaults_to_dev_database>
+
+    def test_db_subcommand_defaults_to_dev_database(self) -> None:
+>       argv, _ = self.capture_command("db")
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_dev_scripts.py:381: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_dev_scripts.py:350: in capture_command
+    self.assertEqual(result.returncode, 0, result.stderr)
+E   AssertionError: 1 != 0 :
+________ DevTestEntryTests.test_db_subcommand_honours_db_name_override ________
+
+self = <tests.test_dev_scripts.DevTestEntryTests testMethod=test_db_subcommand_honours_db_name_override>
+
+    def test_db_subcommand_honours_db_name_override(self) -> None:
+>       argv, _ = self.capture_command("db", "--db-name", "s2_scratch_20261201")
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_dev_scripts.py:388: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_dev_scripts.py:350: in capture_command
+    self.assertEqual(result.returncode, 0, result.stderr)
+E   AssertionError: 1 != 0 :
+____________ DevTestEntryTests.test_db_subcommand_rejects_bare_dsn ____________
+
+self = <tests.test_dev_scripts.DevTestEntryTests testMethod=test_db_subcommand_rejects_bare_dsn>
+
+    def test_db_subcommand_rejects_bare_dsn(self) -> None:
+        secret = "postgresql://aim:sekret@db:5432/some_db"
+        result = self.run_entry("db", secret)
+        self.assertNotEqual(result.returncode, 0)
+        # 拒绝时不能把原始参数回显到任何输出流。
+>       self.assertNotIn("sekret", result.stdout + result.stderr)
+                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: unsupported operand type(s) for +: 'NoneType' and 'str'
+
+tests\test_dev_scripts.py:398: TypeError
+_____ DevTestEntryTests.test_default_invocation_runs_pytest_in_container ______
+
+self = <tests.test_dev_scripts.DevTestEntryTests testMethod=test_default_invocation_runs_pytest_in_container>
+
+    def test_default_invocation_runs_pytest_in_container(self) -> None:
+>       argv, database_url = self.capture_command()
+                             ^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_dev_scripts.py:363: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_dev_scripts.py:350: in capture_command
+    self.assertEqual(result.returncode, 0, result.stderr)
+E   AssertionError: 1 != 0 :
+_________ DevTestEntryTests.test_help_lists_subcommands_and_defaults __________
+
+self = <tests.test_dev_scripts.DevTestEntryTests testMethod=test_help_lists_subcommands_and_defaults>
+
+    def test_help_lists_subcommands_and_defaults(self) -> None:
+        result = self.run_entry("--help")
+>       self.assertEqual(result.returncode, 0, result.stderr)
+E       AssertionError: 1 != 0 :
+
+tests\test_dev_scripts.py:358: AssertionError
+__________ DevTestEntryTests.test_hygiene_subcommand_runs_repo_check __________
+
+self = <tests.test_dev_scripts.DevTestEntryTests testMethod=test_hygiene_subcommand_runs_repo_check>
+
+    @unittest.skipUnless(shutil.which("git"), "hygiene check needs git; container has none")
+    def test_hygiene_subcommand_runs_repo_check(self) -> None:
+        result = self.run_entry("hygiene")
+>       self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: unsupported operand type(s) for +: 'NoneType' and 'str'
+
+tests\test_dev_scripts.py:410: TypeError
+_________ DevTestEntryTests.test_pytest_subcommand_passes_extra_args __________
+
+self = <tests.test_dev_scripts.DevTestEntryTests testMethod=test_pytest_subcommand_passes_extra_args>
+
+    def test_pytest_subcommand_passes_extra_args(self) -> None:
+>       argv, _ = self.capture_command("pytest", "-k", "auth")
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_dev_scripts.py:377: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_dev_scripts.py:350: in capture_command
+    self.assertEqual(result.returncode, 0, result.stderr)
+E   AssertionError: 1 != 0 :
+____________ DevTestEntryTests.test_unknown_subcommand_is_rejected ____________
+
+self = <tests.test_dev_scripts.DevTestEntryTests testMethod=test_unknown_subcommand_is_rejected>
+
+    def test_unknown_subcommand_is_rejected(self) -> None:
+        result = self.run_entry("nope")
+        self.assertNotEqual(result.returncode, 0)
+>       self.assertIn("用法", result.stdout + result.stderr)
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: unsupported operand type(s) for +: 'NoneType' and 'str'
+
+tests\test_dev_scripts.py:405: TypeError
+============================== warnings summary ===============================
+tests/test_dev_scripts.py::DevTestEntryTests::test_db_subcommand_defaults_to_dev_database
+  D:\python3.11.8\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-266 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "D:\python3.11.8\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "D:\python3.11.8\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\python3.11.8\Lib\subprocess.py", line 1597, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_dev_scripts.py::DevTestEntryTests::test_db_subcommand_honours_db_name_override
+  D:\python3.11.8\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-268 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "D:\python3.11.8\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "D:\python3.11.8\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\python3.11.8\Lib\subprocess.py", line 1597, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_dev_scripts.py::DevTestEntryTests::test_db_subcommand_rejects_bare_dsn
+  D:\python3.11.8\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-270 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "D:\python3.11.8\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "D:\python3.11.8\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\python3.11.8\Lib\subprocess.py", line 1597, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_dev_scripts.py::DevTestEntryTests::test_default_invocation_runs_pytest_in_container
+  D:\python3.11.8\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-272 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "D:\python3.11.8\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "D:\python3.11.8\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\python3.11.8\Lib\subprocess.py", line 1597, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_dev_scripts.py::DevTestEntryTests::test_help_lists_subcommands_and_defaults
+  D:\python3.11.8\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-274 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "D:\python3.11.8\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "D:\python3.11.8\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\python3.11.8\Lib\subprocess.py", line 1597, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_dev_scripts.py::DevTestEntryTests::test_hygiene_subcommand_runs_repo_check
+  D:\python3.11.8\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-276 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "D:\python3.11.8\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "D:\python3.11.8\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\python3.11.8\Lib\subprocess.py", line 1597, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_dev_scripts.py::DevTestEntryTests::test_pytest_subcommand_passes_extra_args
+  D:\python3.11.8\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-278 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "D:\python3.11.8\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "D:\python3.11.8\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\python3.11.8\Lib\subprocess.py", line 1597, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+tests/test_dev_scripts.py::DevTestEntryTests::test_unknown_subcommand_is_rejected
+  D:\python3.11.8\Lib\site-packages\_pytest\threadexception.py:54: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-280 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "D:\python3.11.8\Lib\threading.py", line 1045, in _bootstrap_inner
+      self.run()
+    File "D:\python3.11.8\Lib\threading.py", line 982, in run
+      self._target(*self._args, **self._kwargs)
+    File "D:\python3.11.8\Lib\subprocess.py", line 1597, in _readerthread
+      buffer.append(fh.read())
+                    ^^^^^^^^^
+    File "<frozen codecs>", line 322, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xd2 in position 0: invalid continuation byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_dev_scripts.py::DevTestEntryTests::test_db_subcommand_defaults_to_dev_database
+FAILED tests/test_dev_scripts.py::DevTestEntryTests::test_db_subcommand_honours_db_name_override
+FAILED tests/test_dev_scripts.py::DevTestEntryTests::test_db_subcommand_rejects_bare_dsn
+FAILED tests/test_dev_scripts.py::DevTestEntryTests::test_default_invocation_runs_pytest_in_container
+FAILED tests/test_dev_scripts.py::DevTestEntryTests::test_help_lists_subcommands_and_defaults
+FAILED tests/test_dev_scripts.py::DevTestEntryTests::test_hygiene_subcommand_runs_repo_check
+FAILED tests/test_dev_scripts.py::DevTestEntryTests::test_pytest_subcommand_passes_extra_args
+FAILED tests/test_dev_scripts.py::DevTestEntryTests::test_unknown_subcommand_is_rejected
+8 failed, 859 passed, 8 skipped, 8 warnings, 4 subtests passed in 107.00s (0:01:47)
